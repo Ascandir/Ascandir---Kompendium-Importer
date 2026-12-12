@@ -16,6 +16,9 @@ import { CoreIcons } from "./coreicons.js";
 import { AIClient } from "./ai.js";
 import { getSettings, getAIConfig } from "./settings.js";
 
+/** „A, B, C und 22 weitere“ */
+const short = (list, n = 3) => (list.length <= n ? list.join(", ") : `${list.slice(0, n).join(", ")} und ${list.length - n} weitere`);
+
 export const ORDER = ["spell", "item", "feat", "optfeature", "background", "race", "class", "monster"];
 const CHUNK = 25;
 
@@ -73,6 +76,14 @@ export class Importer {
     this.targets = {};
     this.stats = { created: 0, skipped: 0, templates: 0, rules: 0, ai: 0, aiOpen: 0, errors: 0 };
     this.spellDocCache = new Map();
+  }
+
+  /** Geschätzte Restzeit als Text („ · noch ca. 12 Min.“). */
+  eta(start, done, total) {
+    if (done < 3 || done >= total) return "";
+    const ms = ((Date.now() - start) / done) * (total - done);
+    const min = Math.round(ms / 60000);
+    return min < 1 ? " · noch < 1 Min." : min < 120 ? ` · noch ca. ${min} Min.` : ` · noch ca. ${Math.round(min / 60)} Std.`;
   }
 
   log(msg, level = "info") { try { this.hooks.log?.(msg, level); } catch (e) { /* egal */ } if (level === "error") console.error(`${ID} |`, msg); }
@@ -137,15 +148,26 @@ export class Importer {
       if (todo.length < selection[kind].length) this.log(`${selection[kind].length - todo.length} ${t.def.label} schon vorhanden – übersprungen.`);
       // Klassen vor Unterklassen
       if (kind === "class") todo.sort((a, b) => (a.raw._kind === "class" ? 0 : 1) - (b.raw._kind === "class" ? 0 : 1));
-      for (let i = 0; i < todo.length; i += CHUNK) {
+      // Mit KI kleine Pakete (sichtbarer Fortschritt, jedes Paket landet sofort im Kompendium)
+      const size = this.ai?.ready ? 5 : CHUNK;
+      const kindStart = Date.now();
+      let kindDone = 0;
+      let saved = 0;
+      for (let i = 0; i < todo.length; i += size) {
         if (this.cancelled()) { this.log("Import abgebrochen. Beim nächsten Start geht es an dieser Stelle weiter.", "warn"); return this.stats; }
-        const chunk = todo.slice(i, i + CHUNK);
-        this.progress(`${t.def.label}: ${chunk[0].name} …`, done, total);
+        const chunk = todo.slice(i, i + size);
+        this._pos = { label: t.def.label, done, total, kindDone, kindTotal: todo.length, eta: this.eta(kindStart, kindDone, todo.length) };
+        this.progress(`${t.def.label} ${kindDone + 1}–${kindDone + chunk.length} von ${todo.length}: ${short(chunk.map((c) => c.name))}${this._pos.eta}`, done, total);
+        const before = this.stats.created;
         try { await this.processChunk(kind, chunk, t); }
         catch (e) { this.stats.errors++; this.log(`Fehler bei ${t.def.label} (${chunk[0].name} …): ${e.message}`, "error"); console.error(e); }
         done += chunk.length;
-        this.progress(`${t.def.label}: ${done}/${total}`, done, total);
+        kindDone += chunk.length;
+        saved += this.stats.created - before;
+        this.log(`✓ ${t.def.label} ${kindDone}/${todo.length}: ${short(chunk.map((c) => c.name))} gespeichert`, "step");
+        this.progress(`${t.def.label}: ${kindDone}/${todo.length} gespeichert${this.eta(kindStart, kindDone, todo.length)}`, done, total);
       }
+      if (todo.length) this.log(`${t.def.label} fertig: ${saved} neu im Kompendium.`, "ok");
     }
     for (const t of Object.values(this.targets)) t.refreshView();
     this.progress("Fertig", total, total);
@@ -360,9 +382,17 @@ export class Importer {
         text: plain([...(j.raw?.entries ?? []), ...(j.raw?.entriesHigherLevel ?? [])]),
         draft: j.draft
       }));
-      this.progress(`KI: ${entries.map((x) => x.name).join(", ")}`);
+      const names = entries.map((x) => x.name).join(", ");
+      const t0 = Date.now();
+      const tick = () => {
+        const p = this._pos ?? {};
+        const sec = Math.round((Date.now() - t0) / 1000);
+        this.progress(`${p.label ?? ""} ${p.kindDone ?? 0}/${p.kindTotal ?? "?"} · KI denkt nach (${sec} s): ${names}${p.eta ?? ""}`, p.done, p.total);
+      };
+      tick();
+      const timer = setInterval(tick, 1000);
       try {
-        const res = await this.ai.automate(entries);
+        const res = await this.ai.automate(entries).finally(() => clearInterval(timer));
         batch.forEach((j, n) => {
           const r = res.get(`j${i + n}`);
           if (!r) { this.stats.aiOpen++; return; }

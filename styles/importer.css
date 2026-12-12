@@ -145,3 +145,6 @@
 .ascandir-ki .ki-ai-state { display: flex; align-items: center; gap: 4px; }
 .ascandir-ki .ki-saved { color: var(--ki-muted); font-size: 12px; margin: 2px 0; }
 .ascandir-ki .ki-chat > .ki-ai-state { padding: 0 8px 6px; background: var(--ki-panel); }
+
+.ascandir-ki .ki-log .step { color: var(--ki-muted); }
+.ascandir-ki .ki-progress { max-height: 220px; }

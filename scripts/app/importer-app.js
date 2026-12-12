@@ -466,8 +466,13 @@ export class ImporterApp extends ApplicationV2 {
 
   log(msg, level = "info") {
     this.logLines.push({ msg, level });
+    if (this.logLines.length > 400) this.logLines.splice(0, this.logLines.length - 400);
     const ol = this.element?.querySelector("[data-log]");
-    if (ol) { const li = document.createElement("li"); li.className = level; li.textContent = msg; ol.append(li); ol.scrollTop = ol.scrollHeight; }
+    if (ol) {
+      const li = document.createElement("li"); li.className = level; li.textContent = msg; ol.append(li);
+      while (ol.children.length > 60) ol.firstElementChild.remove();
+      ol.scrollTop = ol.scrollHeight;
+    }
   }
 
   setProgress(text, done, total) {
