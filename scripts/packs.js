@@ -128,11 +128,19 @@ export class PackTarget {
     return parent;
   }
 
+  /** Ordnerbaum und offene Kompendium-Fenster neu aufbauen (Einträge werden still angelegt). */
+  refreshView() {
+    try { this.pack.initializeTree?.(); } catch (e) { /* ältere Versionen */ }
+    try { this.pack.indexed = true; } catch (e) { /* schreibgeschützt */ }
+    for (const app of [...(this.pack.apps ?? []), ...Object.values(this.pack._apps ?? {})]) { try { app.render(); } catch (e) { /* egal */ } }
+    try { ui.compendium?.render(); } catch (e) { /* egal */ }
+  }
+
   /** Dokumente schreiben (mit festen IDs, damit Verweise stimmen). */
   async write(docs, onError = null) {
     const cls = this.def.type === "Actor" ? Actor.implementation : Item.implementation;
     const out = [];
-    const opts = { pack: this.pack.collection, keepId: true, render: false };
+    const opts = { pack: this.pack.collection, keepId: true };
     for (let i = 0; i < docs.length; i += 40) {
       const chunk = docs.slice(i, i + 40);
       let created;

@@ -2,7 +2,7 @@
   "id": "ascandir-kompendium-importer",
   "title": "Ascandir - Kompendium Importer",
   "description": "Importiert Zauber, Gegenstände, Monster, Talente, Klassenoptionen, Spezies, Hintergründe und Klassen von 5e.tools (alle Quellen + Partnered) in eigene, sortierte Kompendien. Filter wie auf 5e.tools, Duplikat-Prüfung, einheitliche Icons (game-icons.net) und funktionierende Automatisierung: Vorlagen aus dem dnd5e-SRD, Regeln und optional KI (lokal, Gemini, OpenRouter, Groq, OpenAI, Claude).",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "authors": [{ "name": "Ascandir" }],
   "compatibility": { "minimum": "14", "verified": "14.369.1" },
   "relationships": {

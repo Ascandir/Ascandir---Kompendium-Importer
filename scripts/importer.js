@@ -143,6 +143,7 @@ export class Importer {
         this.progress(`${t.def.label}: ${done}/${total}`, done, total);
       }
     }
+    for (const t of Object.values(this.targets)) t.refreshView();
     this.progress("Fertig", total, total);
     return this.stats;
   }
@@ -165,6 +166,7 @@ export class Importer {
       docs.push(...p.extra, p.doc);
     }
     if (docs.length) await t.write(docs, (d, err) => { this.stats.errors++; this.log(`„${d.name}“ konnte nicht angelegt werden: ${err.message}`, "error"); });
+    t.refreshView();
     this.stats.created += prepared.length;
   }
 
