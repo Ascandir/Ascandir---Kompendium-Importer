@@ -90,7 +90,7 @@ export class ImporterApp extends ApplicationV2 {
     const pack = game.packs.get(s.targetPacks?.[kind] || `world.${KINDS[kind].name}`);
     const set = new Set();
     if (pack) {
-      const idx = await pack.getIndex({ fields: [`flags.${ID}.uid`] });
+      const idx = await pack.getIndex({ fields: ["flags"] });
       for (const e of idx) { const u = foundry.utils.getProperty(e, `flags.${ID}.uid`); if (u) set.add(u); set.add(`name|${lc(e.name)}`); }
     }
     this.existing[kind] = set;

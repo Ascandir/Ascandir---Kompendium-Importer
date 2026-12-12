@@ -164,7 +164,7 @@ export class Importer {
       for (const x of p.extra) delete x._folders;
       docs.push(...p.extra, p.doc);
     }
-    if (docs.length) await t.write(docs);
+    if (docs.length) await t.write(docs, (d, err) => { this.stats.errors++; this.log(`„${d.name}“ konnte nicht angelegt werden: ${err.message}`, "error"); });
     this.stats.created += prepared.length;
   }
 

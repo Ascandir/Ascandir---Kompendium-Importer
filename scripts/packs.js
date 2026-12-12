@@ -83,7 +83,7 @@ export class PackTarget {
   uuid(id) { return `Compendium.${this.pack.collection}.${this.def.type}.${id}`; }
 
   async refreshIndex() {
-    const idx = await this.pack.getIndex({ fields: [`flags.${ID}.uid`, "type"] });
+    const idx = await this.pack.getIndex({ fields: ["flags", "type"] });
     this.uids.clear(); this.names.clear();
     for (const e of idx) {
       const uid = foundry.utils.getProperty(e, `flags.${ID}.uid`);
@@ -129,12 +129,22 @@ export class PackTarget {
   }
 
   /** Dokumente schreiben (mit festen IDs, damit Verweise stimmen). */
-  async write(docs) {
+  async write(docs, onError = null) {
     const cls = this.def.type === "Actor" ? Actor.implementation : Item.implementation;
     const out = [];
+    const opts = { pack: this.pack.collection, keepId: true, render: false };
     for (let i = 0; i < docs.length; i += 40) {
       const chunk = docs.slice(i, i + 40);
-      const created = await cls.createDocuments(chunk, { pack: this.pack.collection, keepId: true, render: false });
+      let created;
+      try { created = await cls.createDocuments(chunk, opts); }
+      catch (e) {
+        // Paket fehlgeschlagen → einzeln versuchen, damit nur der fehlerhafte Eintrag fehlt
+        created = [];
+        for (const d of chunk) {
+          try { created.push(...await cls.createDocuments([d], opts)); }
+          catch (err) { console.error(`${ID} | ${d.name}`, err, d); onError?.(d, err); }
+        }
+      }
       for (const d of created) {
         const uid = d.getFlag(ID, "uid");
         if (uid) this.uids.set(uid, d.id);

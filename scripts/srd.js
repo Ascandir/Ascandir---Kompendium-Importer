@@ -18,14 +18,21 @@ export class TemplateIndex {
     if (this.loaded) return;
     const packs = game.packs.filter((p) => (p.metadata.packageName === "dnd5e" || this.extra.includes(p.collection)) && ["Item", "Actor"].includes(p.documentName));
     for (const p of packs) {
-      const fields = p.documentName === "Item" ? ["system.level", "system.source.rules", "system.source.book", "type"] : ["system.source.rules", "type"];
+      // Nur ganze Felder abfragen: Unterfelder wie system.source.rules lassen Foundry abbrechen,
+      // wenn „source“ in einem Eintrag kein Objekt ist („Cannot create property 'rules' on number“).
+      const fields = p.documentName === "Item" ? ["system.level", "system.source", "type"] : ["system.source", "type"];
       let idx;
-      try { idx = await p.getIndex({ fields }); } catch (e) { continue; }
+      try { idx = await p.getIndex({ fields }); }
+      catch (e) {
+        try { idx = await p.getIndex(); } catch (e2) { console.warn(`${ID} | Vorlagen-Kompendium ${p.collection} nicht lesbar`, e2); continue; }
+      }
       const rules = p.metadata.flags?.dnd5e?.sourceBook === "SRD 5.2" ? "2024" : (p.metadata.flags?.dnd5e?.sourceBook === "SRD 5.1" ? "2014" : null);
       for (const e of idx) {
         const k = `${p.documentName === "Actor" ? "npc" : e.type}|${norm(e.name)}`;
         if (!this.map.has(k)) this.map.set(k, []);
-        this.map.get(k).push({ uuid: e.uuid, rules: foundry.utils.getProperty(e, "system.source.rules") || rules, level: foundry.utils.getProperty(e, "system.level"), pack: p.collection, own: p.metadata.packageName !== "dnd5e" });
+        const src = e.system?.source;
+        const lvl = e.system?.level;
+        this.map.get(k).push({ uuid: e.uuid, rules: (src && typeof src === "object" ? src.rules : null) || rules, level: typeof lvl === "number" ? lvl : null, pack: p.collection, own: p.metadata.packageName !== "dnd5e" });
       }
     }
     this.loaded = true;
