@@ -1,0 +1,27 @@
+﻿ASCANDIR KI-BRUECKE
+===================
+
+Wozu?
+Dein Foundry laeuft ueber das Internet (https://...). Browser und Foundry-Client duerfen von so einer Seite
+aus nicht einfach mit einem Programm auf deinem PC (Strata, LM Studio, Ollama) sprechen. Die Bruecke sitzt
+dazwischen und erlaubt genau das - nur auf deinem eigenen PC, nichts wird nach aussen geoeffnet.
+
+So geht's (Strata):
+1. Strata wie gewohnt starten (Modell geladen).
+2. Doppelklick auf "Bruecke starten - Strata.bat". Ein schwarzes Fenster bleibt offen - das ist die Bruecke.
+   (Den Strata-Schluessel holt sie sich selbst.)
+3. In Foundry: Einstellungen -> Importer & KI einrichten -> Anbieter "Strata"
+   Adresse:      http://localhost:8090/v1
+   API-Schluessel: leer lassen
+   -> "Modelle laden" -> Modell waehlen -> "Verbindung testen" -> Speichern.
+4. Fragt der Browser/Client nach Zugriff aufs lokale Netzwerk: Zulassen.
+
+Bild-KI lokal (Stable Diffusion Forge/A1111): "Bruecke starten - Stable Diffusion (Bild-KI).bat",
+in Foundry bei der Bild-KI als Adresse http://localhost:8091 eintragen.
+
+Hinweise:
+- Ordner kannst du hinlegen, wo du willst (nicht auf C: noetig). Es wird nichts installiert.
+- Windows fragt beim ersten Start evtl. nach der Firewall: Die Bruecke lauscht nur auf "localhost",
+  du kannst "Abbrechen" waehlen.
+- Strata laeuft auf einem anderen Port? In der .bat-Datei die Zahl bei -Target anpassen
+  (Port zeigt "strata launch --status").

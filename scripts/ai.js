@@ -7,7 +7,7 @@ import { ID } from "./convert/common.js";
 import { validateSpec } from "./convert/compile.js";
 
 export const PROVIDERS = {
-  strata: { label: "Strata (lokal auf deinem PC)", kind: "openai", base: "http://127.0.0.1:8080/v1", model: "", needsKey: false, free: true },
+  strata: { label: "Strata (lokal auf deinem PC)", kind: "openai", base: "http://localhost:8090/v1", model: "", needsKey: false, free: true },
   local: { label: "Andere lokale KI (LM Studio / Ollama / KoboldCpp)", kind: "openai", base: "http://localhost:1234/v1", model: "", needsKey: false, free: true },
   gemini: { label: "Google Gemini (kostenloser Tarif)", kind: "gemini", base: "https://generativelanguage.googleapis.com/v1beta", model: "gemini-flash-lite-latest", needsKey: true, free: true },
   openrouter: { label: "OpenRouter (kostenlose :free-Modelle)", kind: "openai", base: "https://openrouter.ai/api/v1", model: "openrouter/free", needsKey: true, free: true },
@@ -123,7 +123,7 @@ export class AIClient {
       await this._throttle();
       let r;
       try { r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) }); }
-      catch (e) { throw new Error(`KI nicht erreichbar (${e.message}). Bei lokaler KI: Läuft sie auf DIESEM PC (dem, auf dem du Foundry als SL geöffnet hast)? Hat der Browser den Zugriff aufs lokale Netzwerk erlaubt? Erlaubt der KI-Server Anfragen aus dem Browser (CORS)?`); }
+      catch (e) { throw new Error(`KI nicht erreichbar (${e.message}). Lokale KI: Läuft die „Ascandir KI-Brücke“ auf diesem PC und steht als Adresse http://localhost:8090/v1 drin? Hat der Browser den Zugriff aufs lokale Netzwerk erlaubt?`); }
       this.requests++;
       if (r.ok) return r.json();
       const txt = await r.text().catch(() => "");
@@ -176,6 +176,12 @@ export class AIClient {
   /** Verfügbare Modelle abfragen (für die Auswahlliste in den Einstellungen). */
   async listModels() {
     const key = this.cfg.key;
+    let r;
+    try { return await this._listModels(key); }
+    catch (e) { if (e instanceof TypeError) throw new Error(`nicht erreichbar (${e.message}) – bei lokaler KI die „Ascandir KI-Brücke“ starten und http://localhost:8090/v1 eintragen`); throw e; }
+  }
+
+  async _listModels(key) {
     let r;
     if (this.kind === "gemini") {
       r = await fetch(`${this.base}/models?key=${encodeURIComponent(key)}&pageSize=200`);

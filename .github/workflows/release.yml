@@ -43,7 +43,8 @@ jobs:
           cp styles/importer.css "$OUT/styles/importer-$VERSION.css"
           jq --arg v "$VERSION" '.version = $v | .esmodules = ["scripts-\($v)/main.js"] | .styles = ["styles/importer-\($v).css"]' module.json > "$OUT/module.json"
           cp "$OUT/module.json" release-module.json
-          cd dist && zip -r ../ascandir-kompendium-importer.zip ascandir-kompendium-importer
+          (cd dist && zip -r ../ascandir-kompendium-importer.zip ascandir-kompendium-importer)
+          (cd bridge && zip -r ../Ascandir-KI-Bruecke.zip .)
 
       - name: Release veröffentlichen
         if: steps.ver.outputs.exists == 'false'
@@ -54,4 +55,4 @@ jobs:
           mv release-module.json module.json
           gh release create "v$VERSION" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "v$VERSION" --generate-notes \
-            module.json ascandir-kompendium-importer.zip
+            module.json ascandir-kompendium-importer.zip Ascandir-KI-Bruecke.zip

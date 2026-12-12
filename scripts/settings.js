@@ -212,13 +212,14 @@ function providerHint(k) {
   const common = `<p class="ki-note"><i class="fa-solid fa-circle-info"></i> Danach unten <b>„Modelle laden“</b> → Modell auswählen → <b>„Verbindung testen“</b> → <b>Speichern</b>. Die Einstellungen gelten nur für diesen Browser/Rechner.</p>`;
   const G = {
     strata: `<h4>Strata – lokal auf deinem Gaming-PC (kostenlos)</h4>
-      <p><b>Wichtig zum NUC:</b> Die KI-Anfragen schickt nicht der Foundry-Server, sondern <b>dein Browser bzw. der Foundry-Client auf deinem PC</b>. Der NUC muss nichts rechnen – „127.0.0.1“ ist hier immer der PC, auf dem du gerade als SL eingeloggt bist. Importiere also von deinem Gaming-PC aus.</p>${step([
-        "Strata auf dem Gaming-PC starten, z. B. in der Eingabeaufforderung: <code>strata launch --preset &lt;dein Preset&gt;</code> (oder wie gewohnt über Strata selbst). Warten, bis das Modell geladen ist.",
-        "Adresse: <code>http://127.0.0.1:8080/v1</code> (Strata-Standard; falls Strata einen anderen Port meldet: <code>strata launch --status</code>).",
-        "Schlüssel: Verlangt Strata einen, mit <code>strata launch --show-key</code> anzeigen lassen und hier bei „API-Schlüssel“ eintragen. Sonst leer lassen.",
-        "„Modelle laden“ → dein Modell auswählen → „Verbindung testen“.",
-        "Fragt der Browser „… möchte auf Geräte in deinem lokalen Netzwerk zugreifen“: <b>Zulassen</b>."])}
-      <p class="ki-note">Empfohlen für Strata: „Einträge pro Anfrage“ 2–3, „Anfragen pro Minute“ 60. Scheitert der Test mit „nicht erreichbar“, obwohl Strata läuft, blockiert meist der Browser die Verbindung (CORS) – dann sag Bescheid, dafür gibt es eine kleine Brücke.</p>`,
+      <p><b>Wichtig zum NUC:</b> Die KI-Anfragen schickt nicht der Foundry-Server, sondern <b>dein Browser bzw. Foundry-Client auf deinem PC</b>. Der NUC rechnet nichts. Importiere also von deinem Gaming-PC aus.</p>
+      <p>Weil dein Foundry über das Internet läuft (https), darf der Browser nicht direkt mit Strata sprechen. Dafür gibt es die <b>Ascandir KI-Brücke</b> (kleines Fenster, keine Installation):</p>${step([
+        `Brücke herunterladen: <a href="https://github.com/Ascandir/Ascandir---Kompendium-Importer/releases/latest/download/Ascandir-KI-Bruecke.zip" target="_blank">Ascandir-KI-Bruecke.zip</a> → in einen beliebigen Ordner entpacken (z. B. auf D:).`,
+        "Strata wie gewohnt starten und warten, bis das Modell geladen ist.",
+        "In der Brücke doppelklicken auf <b>„Bruecke starten - Strata.bat“</b>. Das schwarze Fenster offen lassen. Die Brücke holt sich den Strata-Schlüssel selbst.",
+        "Hier als Adresse eintragen: <code>http://localhost:8090/v1</code> (genau so, mit „localhost“). API-Schlüssel leer lassen.",
+        "„Modelle laden“ → Modell auswählen → „Verbindung testen“ → Speichern. Fragt der Browser nach Zugriff aufs lokale Netzwerk: <b>Zulassen</b>."])}
+      <p class="ki-note">Im Brücken-Fenster siehst du jede Anfrage. Läuft Strata auf einem anderen Port als 8080 (<code>strata launch --status</code>), die Zahl in der .bat-Datei anpassen. Empfohlen: „Einträge pro Anfrage“ 2–3, „Anfragen pro Minute“ 60.</p>`,
     local: `<h4>Andere lokale KI auf deinem PC (kostenlos)</h4>
       <p>Die KI muss auf <b>dem PC laufen, auf dem du Foundry als SL geöffnet hast</b> (der Browser ruft sie direkt auf, der Foundry-Server nicht).</p>
       <p><b>Variante A: LM Studio</b> (am einfachsten)</p>${step([
@@ -283,7 +284,7 @@ function imageHint(k) {
       "<b>Stable Diffusion WebUI Forge</b> installieren (Download-Paket für Windows auf GitHub: „lllyasviel/stable-diffusion-webui-forge“; für AMD-Karten die Variante mit DirectML/ZLUDA bzw. „SD.Next“ nutzen).",
       "In der Datei <code>webui-user.bat</code> die Zeile ändern zu: <code>set COMMANDLINE_ARGS=--api --cors-allow-origins=*</code> und Forge damit starten.",
       "Ein Modell im Fantasy-/Painting-Stil laden (z. B. ein SDXL-Modell mit „painterly“/„fantasy illustration“). Name des Modells optional hier bei „Modell“ eintragen, sonst wird das geladene genommen.",
-      "Adresse: <code>http://127.0.0.1:7860</code> (Standard). Forge muss auf dem PC laufen, auf dem du Foundry als SL geöffnet hast."])}`
+      "Wie bei Strata die <b>KI-Brücke</b> nutzen: „Bruecke starten - Stable Diffusion (Bild-KI).bat“ starten und als Adresse <code>http://localhost:8091</code> eintragen. Forge muss auf dem PC laufen, auf dem du Foundry als SL geöffnet hast."])}`
   };
   return G[k] ?? "";
 }
