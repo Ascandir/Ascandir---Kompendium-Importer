@@ -30,9 +30,22 @@ const DE = {
 };
 export const folderLabel = (n, lang) => (lang === "de" ? (DE[n] ?? n.replace(/^Level (\d)$/, "Grad $1").replace(/^CR /, "HG ")) : n);
 
+/** Neues Welt-Kompendium mit eigenem Namen anlegen. */
+export async function createPack(kind, label) {
+  const CC = foundry.documents.collections.CompendiumCollection;
+  const base = String(label).toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || KINDS[kind].name;
+  let name = base;
+  for (let i = 2; game.packs.get(`world.${name}`); i++) name = `${base}-${i}`;
+  const pack = await CC.createCompendium({ label, name, type: KINDS[kind].type, package: "world" });
+  await new PackTarget(kind)._sidebarFolder(pack);
+  return pack;
+}
+
 export class PackTarget {
-  constructor(kind, { packId = null, lang = "de" } = {}) {
+  constructor(kind, { packId = null, lang = "de", baseFolder = "", flat = false } = {}) {
     this.kind = kind;
+    this.base = String(baseFolder ?? "").split("/").map((x) => x.trim()).filter(Boolean).map((name) => ({ name, raw: true }));
+    this.flat = !!flat;
     this.def = KINDS[kind];
     this.packId = packId;
     this.lang = lang;
@@ -50,6 +63,7 @@ export class PackTarget {
       pack = await CC.createCompendium({ label: `Ascandir: ${this.lang === "de" ? this.def.label : this.def.labelEn}`, name: this.def.name, type: this.def.type, package: "world" });
       await this._sidebarFolder(pack);
     }
+    if (!pack) throw new Error(`Kompendium ${this.packId} nicht gefunden`);
     if (pack.locked) await pack.configure({ locked: false });
     this.pack = pack;
     await this.refreshIndex();
@@ -100,8 +114,9 @@ export class PackTarget {
     let parent = null;
     let key = "";
     const max = (CONST.FOLDER_MAX_DEPTH ?? 4) - 1;
-    for (const [i, seg] of path.slice(0, max + 1).entries()) {
-      const name = folderLabel(seg.name, this.lang);
+    const full = [...this.base, ...(this.flat ? [] : path)];
+    for (const [i, seg] of full.slice(0, max + 1).entries()) {
+      const name = seg.raw ? seg.name : folderLabel(seg.name, this.lang);
       key = key ? `${key}/${name}` : name;
       if (!this.folders.has(key)) {
         const f = await Folder.create({ name, type: this.def.type, folder: parent, sorting: seg.sort != null ? "m" : "a", sort: seg.sort != null ? (seg.sort + 1) * 100 : 0 }, { pack: this.pack.collection });

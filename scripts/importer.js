@@ -78,7 +78,7 @@ export class Importer {
 
   async target(kind) {
     if (!this.targets[kind]) {
-      const t = new PackTarget(kind, { packId: this.s.targetPacks?.[kind] || null, lang: this.s.folderLang ?? "de" });
+      const t = new PackTarget(kind, { packId: this.s.targetPacks?.[kind] || null, lang: this.s.folderLang ?? "de", baseFolder: this.s.baseFolders?.[kind] ?? "", flat: !!this.s.flatFolders?.[kind] });
       await t.ensure();
       this.targets[kind] = t;
     }

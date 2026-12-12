@@ -9,7 +9,7 @@ const { ApplicationV2 } = foundry.applications.api;
 
 const WORLD_DEFAULTS = {
   folderLang: "de", useTemplates: true, templatePacks: [], variants: true, mirrorArt: true, skipByName: true,
-  iconSize: 256, targetPacks: {}, partnered: [], dataUrl: "", imgUrl: ""
+  iconSize: 256, targetPacks: {}, baseFolders: {}, flatFolders: {}, partnered: [], dataUrl: "", imgUrl: ""
 };
 const AI_DEFAULTS = { enabled: false, provider: "gemini", base: "", model: "", key: "", rpm: 10, batch: 5, mode: "complex", icons: false, jsonMode: true };
 
@@ -21,19 +21,10 @@ export const setAIConfig = (patch) => game.settings.set(ID, "ai", { ...getAIConf
 export function registerSettings() {
   game.settings.register(ID, "config", { scope: "world", config: false, type: Object, default: WORLD_DEFAULTS });
   game.settings.register(ID, "ai", { scope: "client", config: false, type: Object, default: AI_DEFAULTS });
-  game.settings.registerMenu(ID, "importerMenu", {
-    name: "Kompendium Importer öffnen", label: "Importer", hint: "Inhalte von 5e.tools in eigene Kompendien importieren.",
-    icon: "fa-solid fa-file-import", type: OpenImporter, restricted: true
-  });
   game.settings.registerMenu(ID, "settingsMenu", {
     name: "Importer & KI einrichten", label: "Einrichten", hint: "Ordnersprache, Vorlagen, Bilder, Ziel-Kompendien und die KI-Anbindung (lokal, Gemini, OpenRouter, Groq, OpenAI, Claude).",
     icon: "fa-solid fa-gears", type: ImporterSettings, restricted: true
   });
-}
-
-/** Platzhalter, damit der Menü-Knopf das Import-Fenster öffnet. */
-class OpenImporter extends ApplicationV2 {
-  async render() { game.modules.get(ID)?.api?.open(); return this; }
 }
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -63,7 +54,7 @@ export class ImporterSettings extends ApplicationV2 {
       <fieldset><legend><i class="fa-solid fa-robot"></i> KI-Anbindung <small>(nur in diesem Browser gespeichert)</small></legend>
         <label class="ki-row"><input type="checkbox" name="ai.enabled" ${ai.enabled ? "checked" : ""}> KI verwenden</label>
         <label class="ki-row">Anbieter <select name="ai.provider" data-provider>${prov}</select></label>
-        <p class="ki-hint" data-provider-hint>${providerHint(ai.provider)}</p>
+        <div class="ki-guide" data-provider-hint>${providerHint(ai.provider)}</div>
         <label class="ki-row">Adresse <input type="text" name="ai.base" value="${esc(ai.base)}" placeholder="${esc(P.base)}"></label>
         <label class="ki-row">API-Schlüssel <input type="password" name="ai.key" value="${esc(ai.key)}" placeholder="${P.needsKey ? "erforderlich" : "nicht nötig"}" autocomplete="off"></label>
         <label class="ki-row">Modell <span class="ki-inline"><input type="text" name="ai.model" value="${esc(ai.model)}" placeholder="${esc(P.model)}" list="ki-models"><datalist id="ki-models"></datalist>
@@ -141,14 +132,56 @@ export class ImporterSettings extends ApplicationV2 {
   }
 }
 
+const step = (list) => `<ol>${list.map((x) => `<li>${x}</li>`).join("")}</ol>`;
+
+/** Schritt-für-Schritt-Anleitung je Anbieter. */
 function providerHint(k) {
-  return {
-    local: "Läuft auf deinem PC (z. B. LM Studio: Server starten und „CORS aktivieren“; Ollama: Adresse <code>http://localhost:11434/v1</code>, Umgebungsvariable <code>OLLAMA_ORIGINS=*</code>). Kostenlos, braucht ein gutes Modell (z. B. Qwen 2.5/3 14B+).",
-    gemini: "Kostenloser Schlüssel in Google AI Studio (aistudio.google.com → „Get API key“). Großzügiges Tageslimit; im kostenlosen Tarif darf Google die Anfragen zur Verbesserung nutzen.",
-    openrouter: "Kostenloser Schlüssel auf openrouter.ai. Modelle mit „:free“ kosten nichts, aber nur 50 Anfragen/Tag (1000 nach einmalig 10 $ Guthaben). Mit 5 Einträgen pro Anfrage reicht das für 250 Einträge am Tag.",
-    groq: "Kostenloser Schlüssel auf console.groq.com, sehr schnell, Limits pro Minute und Tag.",
-    openai: "Bezahlt pro Nutzung. Schlüssel auf platform.openai.com.",
-    anthropic: "Bezahlt pro Nutzung. Schlüssel auf console.anthropic.com. Haiku ist günstig und reicht meist.",
-    custom: "Beliebiger OpenAI-kompatibler Server (Adresse bis einschließlich /v1)."
-  }[k] ?? "";
+  const common = `<p class="ki-note"><i class="fa-solid fa-circle-info"></i> Danach unten <b>„Modelle laden“</b> → Modell auswählen → <b>„Verbindung testen“</b> → <b>Speichern</b>. Die Einstellungen gelten nur für diesen Browser/Rechner.</p>`;
+  const G = {
+    local: `<h4>Lokale KI auf deinem PC (kostenlos)</h4>
+      <p>Die KI muss auf <b>dem PC laufen, auf dem du Foundry als SL geöffnet hast</b> (der Browser ruft sie direkt auf, der Foundry-Server nicht).</p>
+      <p><b>Variante A: LM Studio</b> (am einfachsten)</p>${step([
+        "LM Studio von <code>lmstudio.ai</code> installieren und starten.",
+        "Links auf <b>Suchen</b> (Lupe) → ein Modell laden. Für deine RX 9070 XT (16 GB) gut: <b>Qwen3 14B</b> oder <b>Qwen2.5 14B Instruct</b> (Q4_K_M). Kleinere Modelle (7–8B) machen mehr Fehler.",
+        "Links auf <b>Developer</b> (Terminal-Symbol) → oben das Modell laden → Schalter <b>Status: Running</b> einschalten.",
+        "Im selben Bereich unter <b>Settings</b>: <b>„Enable CORS“</b> einschalten (sonst blockiert der Browser die Anfrage).",
+        "Hier als Adresse eintragen: <code>http://localhost:1234/v1</code> (Standard), Schlüssel leer lassen."])}
+      <p><b>Variante B: Ollama</b></p>${step([
+        "Ollama von <code>ollama.com</code> installieren.",
+        "Windows: <b>Systemumgebungsvariablen bearbeiten</b> → Neue Benutzervariable <code>OLLAMA_ORIGINS</code> mit Wert <code>*</code> → Ollama im Infobereich beenden und neu starten.",
+        "Eingabeaufforderung: <code>ollama pull qwen3:14b</code>",
+        "Hier als Adresse eintragen: <code>http://localhost:11434/v1</code>, Modell <code>qwen3:14b</code>, Schlüssel leer."])}
+      <p class="ki-note">Tipp: „Einträge pro Anfrage“ bei lokaler KI auf 2–3 stellen, „Anfragen pro Minute“ ruhig hoch (z. B. 60). Falls der Test mit „response_format“ scheitert: Haken „JSON-Modus“ entfernen.</p>`,
+    gemini: `<h4>Google Gemini – kostenloser Tarif (empfohlen)</h4>${step([
+        "Im Browser <code>aistudio.google.com</code> öffnen und mit einem Google-Konto anmelden.",
+        "Links unten bzw. oben auf <b>„Get API key“</b> → <b>„Create API key“</b> → ggf. ein Projekt auswählen/anlegen lassen.",
+        "Den Schlüssel (beginnt mit <code>AIza…</code>) kopieren und hier bei <b>API-Schlüssel</b> einfügen.",
+        "Adresse leer lassen. Modell z. B. <code>gemini-flash-lite-latest</code> (schnell, hohes Gratis-Limit) oder <code>gemini-flash-latest</code> (genauer).",
+        "Empfohlene Werte: 10 Anfragen pro Minute, 5 Einträge pro Anfrage."])}
+      <p class="ki-note">Kein Zahlungsmittel nötig. Im Gratis-Tarif darf Google die Anfragen (hier nur D&D-Regeltexte) zur Verbesserung nutzen. Ist das Tageslimit erreicht, pausiert die KI und es geht am nächsten Tag per „KI-Nachbearbeitung“ weiter.</p>`,
+    openrouter: `<h4>OpenRouter – kostenlose Modelle</h4>${step([
+        "Auf <code>openrouter.ai</code> registrieren (Google-Login geht).",
+        "Oben rechts Profil → <b>Keys</b> → <b>Create Key</b> → Namen vergeben → Schlüssel (<code>sk-or-…</code>) kopieren und hier einfügen.",
+        "Adresse leer lassen. Modell <code>openrouter/free</code> (sucht automatisch ein freies Modell) oder über „Modelle laden“ eines mit <code>:free</code> am Ende wählen.",
+        "<b>Einträge pro Anfrage auf 5–8</b> stellen: Gratis sind nur 50 Anfragen pro Tag (nach einmalig 10 $ Guthaben: 1000 pro Tag)."])}`,
+    groq: `<h4>Groq – kostenloser Tarif</h4>${step([
+        "Auf <code>console.groq.com</code> anmelden.",
+        "Links <b>API Keys</b> → <b>Create API Key</b> → Schlüssel (<code>gsk_…</code>) kopieren und hier einfügen.",
+        "Adresse leer lassen, Modell über „Modelle laden“ wählen (z. B. ein großes Llama- oder Qwen-Modell).",
+        "Sehr schnell, aber Limits pro Minute: Anfragen pro Minute auf 20–30, Einträge pro Anfrage auf 3–5."])}`,
+    openai: `<h4>OpenAI (bezahlt)</h4>${step([
+        "Auf <code>platform.openai.com</code> anmelden, unter <b>Billing</b> Guthaben aufladen (z. B. 5 $).",
+        "<b>API keys</b> → <b>Create new secret key</b> → Schlüssel (<code>sk-…</code>) kopieren und hier einfügen.",
+        "Adresse leer lassen, Modell über „Modelle laden“ wählen – ein kleines „mini“-Modell reicht und ist günstig."])}
+      <p class="ki-note">Grobe Kosten: der Import aller Zauber, die nicht aus dem SRD kommen, liegt mit einem Mini-Modell im Cent- bis niedrigen Euro-Bereich.</p>`,
+    anthropic: `<h4>Anthropic Claude (bezahlt)</h4>${step([
+        "Auf <code>console.anthropic.com</code> anmelden, unter <b>Billing</b> Guthaben aufladen.",
+        "<b>API Keys</b> → <b>Create Key</b> → Schlüssel (<code>sk-ant-…</code>) kopieren und hier einfügen.",
+        "Adresse leer lassen, Modell über „Modelle laden“ wählen. <b>Haiku</b> ist günstig und reicht meist, Sonnet ist genauer."])}`,
+    custom: `<h4>Eigener Server</h4>${step([
+        "Jeder Server mit OpenAI-kompatibler Schnittstelle (z. B. KoboldCpp, text-generation-webui, vLLM).",
+        "Adresse bis einschließlich <code>/v1</code> eintragen, z. B. <code>http://localhost:5001/v1</code>.",
+        "CORS im Server erlauben, sonst blockiert der Browser."])}`
+  };
+  return (G[k] ?? "") + common;
 }

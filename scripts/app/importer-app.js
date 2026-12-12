@@ -5,13 +5,14 @@ import { ID, lc } from "../convert/common.js";
 import { Catalog, FILTERS } from "../catalog.js";
 import { GROUPS } from "../data/sources.js";
 import { Importer, ORDER } from "../importer.js";
-import { KINDS } from "../packs.js";
+import { KINDS, createPack } from "../packs.js";
 import { getSettings, setSettings, ImporterSettings, getAIConfig } from "../settings.js";
 import { html as entryHtml } from "../convert/common.js";
 
 const { ApplicationV2 } = foundry.applications.api;
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const PAGE = 150;
+const SUB_LABEL = { spell: "Grad → Schule", item: "Art → Seltenheit", monster: "Kreaturtyp → Herausforderungsgrad", feat: "Kategorie", optfeature: "Art (Invocations, Manöver …)", race: "Spezies → Merkmale", background: "Hintergründe / Merkmale", class: "Klasse → Merkmale / Unterklassen" };
 
 const TABS = [
   { kind: "spell", label: "Zauber", icon: "fa-wand-sparkles" },
@@ -161,6 +162,7 @@ export class ImporterApp extends ApplicationV2 {
         <span class="ki-ai-state ${ai.enabled ? "on" : ""}" title="KI-Anbindung"><i class="fa-solid fa-robot"></i> ${ai.enabled ? esc(ai.provider) : "KI aus"}</span>
         <button type="button" data-act="settings"><i class="fa-solid fa-gears"></i></button>
       </div>
+      ${this.targetHtml()}
       ${this.showFilters ? `<div class="ki-filters">${this.filterHtml()}</div>` : ""}
       <div class="ki-main">
         <div class="ki-list">
@@ -190,6 +192,25 @@ export class ImporterApp extends ApplicationV2 {
         <ol class="ki-log" data-log>${this.logLines.slice(-60).map((l) => `<li class="${l.level}">${esc(l.msg)}</li>`).join("")}</ol>
       </div>`;
     return root;
+  }
+
+  /** Zeile „Ziel“: Kompendium, Startordner, Unterordner. */
+  targetHtml() {
+    const s = getSettings();
+    const def = KINDS[this.kind];
+    const cur = s.targetPacks?.[this.kind] ?? "";
+    const packs = game.packs.filter((p) => p.documentName === def.type && p.metadata.packageType === "world");
+    const auto = game.packs.get(`world.${def.name}`);
+    const opts = [`<option value="">${auto ? esc(auto.title) : `Automatisch: „Ascandir: ${esc(def.label)}“ (wird angelegt)`}</option>`,
+      ...packs.filter((p) => p.collection !== `world.${def.name}`).map((p) => `<option value="${esc(p.collection)}" ${cur === p.collection ? "selected" : ""}>${esc(p.title)}</option>`),
+      `<option value="__new__">+ Neues Kompendium anlegen …</option>`].join("");
+    return `<div class="ki-target">
+      <span class="ki-target-label"><i class="fa-solid fa-box-archive"></i> Ziel für ${esc(def.label)}:</span>
+      <select data-target-pack ${this.running ? "disabled" : ""}>${opts}</select>
+      <label title="Alles landet in diesem Ordner im Kompendium. Mehrere Ebenen mit / trennen, z. B. 5e.tools/PHB 2024">Startordner
+        <input type="text" data-base-folder value="${esc(s.baseFolders?.[this.kind] ?? "")}" placeholder="keiner (direkt im Kompendium)" ${this.running ? "disabled" : ""}></label>
+      <label class="ki-toggle"><input type="checkbox" data-subfolders ${s.flatFolders?.[this.kind] ? "" : "checked"} ${this.running ? "disabled" : ""}> Unterordner: ${esc(SUB_LABEL[this.kind])}</label>
+    </div>`;
   }
 
   rowHtml(e, cols, sel) {
@@ -255,6 +276,31 @@ export class ImporterApp extends ApplicationV2 {
     s?.addEventListener("input", () => { clearTimeout(this._st); this._st = setTimeout(() => { this.search = s.value; this.page = 1; this.render(); }, 250); });
     root.querySelector("[data-hide-existing]")?.addEventListener("change", (ev) => { this.hideExisting = ev.target.checked; this.render(); });
     root.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", (ev) => this.onAction(b.dataset.act, ev)));
+    root.querySelector("[data-target-pack]")?.addEventListener("change", async (ev) => {
+      let val = ev.target.value;
+      if (val === "__new__") {
+        const label = await foundry.applications.api.DialogV2.prompt({
+          window: { title: "Neues Kompendium" },
+          content: `<label>Name des Kompendiums für ${esc(KINDS[this.kind].label)}<input type="text" name="label" value="${esc(KINDS[this.kind].labelEn)} (5e.tools)" autofocus></label>`,
+          ok: { label: "Anlegen", callback: (e2, btn) => btn.form.elements.label.value.trim() }
+        }).catch(() => null);
+        if (!label) return this.render();
+        try { val = (await createPack(this.kind, label)).collection; ui.notifications.info(`Kompendium „${label}“ angelegt.`); }
+        catch (e) { ui.notifications.error(e.message); return this.render(); }
+      }
+      const s = getSettings();
+      await setSettings({ targetPacks: { ...s.targetPacks, [this.kind]: val } });
+      await this.loadExisting(this.kind);
+      this.render();
+    });
+    root.querySelector("[data-base-folder]")?.addEventListener("change", async (ev) => {
+      const s = getSettings();
+      await setSettings({ baseFolders: { ...s.baseFolders, [this.kind]: ev.target.value.trim() } });
+    });
+    root.querySelector("[data-subfolders]")?.addEventListener("change", async (ev) => {
+      const s = getSettings();
+      await setSettings({ flatFolders: { ...s.flatFolders, [this.kind]: !ev.target.checked } });
+    });
     // Filterknöpfe: aus → einschließen → ausschließen → aus
     root.querySelectorAll(".ki-pill[data-cat]").forEach((p) => {
       p.addEventListener("click", () => this.cycle(p.dataset.cat, p.dataset.val, 1));
@@ -359,7 +405,12 @@ export class ImporterApp extends ApplicationV2 {
     if (!total) return;
     const ok = await foundry.applications.api.DialogV2.confirm({
       window: { title: "Import starten" },
-      content: `<p>${total} Einträge werden importiert:</p><ul>${Object.entries(selection).map(([k, l]) => `<li>${KINDS[k].label}: ${l.length}</li>`).join("")}</ul>
+      content: `<p>${total} Einträge werden importiert:</p><ul>${Object.entries(selection).map(([k, l]) => {
+          const st = getSettings();
+          const pk = game.packs.get(st.targetPacks?.[k] || `world.${KINDS[k].name}`);
+          const where = `${pk ? pk.title : `Ascandir: ${KINDS[k].label} (neu)`}${st.baseFolders?.[k] ? ` → ${st.baseFolders[k]}` : ""}`;
+          return `<li>${KINDS[k].label}: ${l.length} <small>→ ${esc(where)}</small></li>`;
+        }).join("")}</ul>
         <p>Vorhandene werden übersprungen. Große Importe dauern beim ersten Mal (Icons werden erzeugt, ggf. KI). Du kannst jederzeit abbrechen – beim nächsten Mal geht es weiter.</p>`
     });
     if (!ok) return;

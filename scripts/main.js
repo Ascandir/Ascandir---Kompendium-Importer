@@ -34,8 +34,8 @@ Hooks.on("renderCompendiumDirectory", (app, html) => {
 
 // Ascandir Manager
 Hooks.on("ascandirManager.register", (manager) => {
+  // Das Einstellungs-Menü übernimmt der Manager selbst als Knopf – hier nur das Import-Fenster.
   manager.registerTools(ID, [
-    { name: "open", title: "Kompendium Importer", icon: "fa-solid fa-file-import", gm: true, onClick: () => open() },
-    { name: "settings", title: "Importer & KI einrichten", icon: "fa-solid fa-gears", gm: true, onClick: () => new ImporterSettings().render({ force: true }) }
+    { name: "open", title: "Kompendium Importer öffnen", icon: "fa-solid fa-file-import", gm: true, onClick: () => open() }
   ]);
 });
