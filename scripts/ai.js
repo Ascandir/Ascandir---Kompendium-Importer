@@ -119,7 +119,9 @@ export class AIClient {
   }
 
   async _post(url, body, headers) {
-    for (let attempt = 0; attempt < 4; attempt++) {
+    const local = ["strata", "local", "custom"].includes(this.cfg.provider);
+    const tries = local ? 6 : 4;
+    for (let attempt = 0; attempt < tries; attempt++) {
       await this._throttle();
       let r;
       try { r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) }); }
@@ -130,7 +132,7 @@ export class AIClient {
       if (r.status === 429 || r.status >= 500) {
         // Tageslimit? Dann nicht endlos warten.
         if (/per.?day|daily|quota|RESOURCE_EXHAUSTED|free-models-per-day/i.test(txt) && attempt >= 1) { this.stopped = true; this.stopReason = "Tageslimit der KI erreicht"; throw new Error(this.stopReason); }
-        const ra = Number(r.headers.get("retry-after")) || (2 ** attempt) * 10;
+        const ra = Number(r.headers.get("retry-after")) || (local ? 30 : (2 ** attempt) * 10);
         await sleep(Math.min(120, ra) * 1000);
         continue;
       }

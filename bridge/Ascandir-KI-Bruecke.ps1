@@ -68,32 +68,46 @@ while ($listener.IsListening) {
     }
     else {
       $url = $Target.TrimEnd('/') + $req.Url.PathAndQuery
-      $method = New-Object System.Net.Http.HttpMethod($req.HttpMethod)
-      $msg = New-Object System.Net.Http.HttpRequestMessage($method, $url)
+      $body = $null
+      $ct = "application/json"
       if ($req.HasEntityBody) {
         $sr = New-Object System.IO.StreamReader($req.InputStream, [System.Text.Encoding]::UTF8)
         $body = $sr.ReadToEnd()
-        $ct = "application/json"
         if ($req.ContentType) { $ct = ($req.ContentType -split ";")[0] }
-        $msg.Content = New-Object System.Net.Http.StringContent($body, [System.Text.Encoding]::UTF8, $ct)
       }
       $auth = $req.Headers["Authorization"]
       if (-not $auth -or $auth -eq "Bearer " -or $auth -eq "Bearer") { if ($StrataKey) { $auth = "Bearer $StrataKey" } }
-      if ($auth) { [void]$msg.Headers.TryAddWithoutValidation("Authorization", $auth) }
-      $r = $client.SendAsync($msg).GetAwaiter().GetResult()
+      $sw = [System.Diagnostics.Stopwatch]::StartNew()
+      # Bei Verbindungsfehlern (KI startet neu / laedt Modell) bis zu 6x im Abstand von 10 s erneut versuchen
+      $r = $null
+      for ($try = 1; $try -le 6 -and -not $r; $try++) {
+        $msg = New-Object System.Net.Http.HttpRequestMessage((New-Object System.Net.Http.HttpMethod($req.HttpMethod)), $url)
+        if ($null -ne $body) { $msg.Content = New-Object System.Net.Http.StringContent($body, [System.Text.Encoding]::UTF8, $ct) }
+        if ($auth) { [void]$msg.Headers.TryAddWithoutValidation("Authorization", $auth) }
+        try { $r = $client.SendAsync($msg).GetAwaiter().GetResult() }
+        catch {
+          $e = $_.Exception; $why = $e.Message
+          while ($e.InnerException) { $e = $e.InnerException; $why = $why + " | " + $e.Message }
+          if ($try -ge 6 -or $why -match "canceled|abgebrochen|Timeout") { throw }
+          Write-Host ("  {0}  KI nicht erreichbar ({1}) - neuer Versuch {2}/5 in 10 s" -f (Get-Date -Format "HH:mm:ss"), $why, $try) -ForegroundColor Yellow
+          Start-Sleep -Seconds 10
+        }
+      }
       $bytes = $r.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
       $res.StatusCode = [int]$r.StatusCode
       if ($r.Content.Headers.ContentType) { $res.ContentType = $r.Content.Headers.ContentType.ToString() }
       $res.ContentLength64 = $bytes.Length
       $res.OutputStream.Write($bytes, 0, $bytes.Length)
       $color = "Gray"; if ([int]$r.StatusCode -ge 400) { $color = "Red" }
-      Write-Host ("  {0}  {1} {2}  ->  {3}" -f (Get-Date -Format "HH:mm:ss"), $req.HttpMethod, $req.Url.AbsolutePath, [int]$r.StatusCode) -ForegroundColor $color
+      Write-Host ("  {0}  {1} {2}  ->  {3}  ({4} s)" -f (Get-Date -Format "HH:mm:ss"), $req.HttpMethod, $req.Url.AbsolutePath, [int]$r.StatusCode, [int]$sw.Elapsed.TotalSeconds) -ForegroundColor $color
+      if ([int]$r.StatusCode -ge 400) { $t = [System.Text.Encoding]::UTF8.GetString($bytes); if ($t.Length -gt 300) { $t = $t.Substring(0, 300) }; Write-Host "     Antwort der KI: $t" -ForegroundColor DarkRed }
     }
   }
   catch {
-    $err = $_.Exception.Message
-    if ($_.Exception.InnerException) { $err = $_.Exception.InnerException.Message }
-    Write-Host "  Fehler: $err  (laeuft die KI unter $Target ?)" -ForegroundColor Red
+    $e = $_.Exception; $err = $e.Message
+    while ($e.InnerException) { $e = $e.InnerException; $err = $err + " | " + $e.Message }
+    Write-Host ("  {0}  Fehler: {1}" -f (Get-Date -Format "HH:mm:ss"), $err) -ForegroundColor Red
+    Write-Host "     -> Laeuft Strata noch? (Strata-Fenster pruefen: abgestuerzt, Speicher voll, Modell entladen?)" -ForegroundColor DarkRed
     try {
       $res.StatusCode = 502
       $b = [System.Text.Encoding]::UTF8.GetBytes('{"error":{"message":"KI-Bruecke: ' + ($err -replace '"', "'") + ' - laeuft die KI unter ' + $Target + '?"}}')
