@@ -9,7 +9,8 @@ import { KINDS, createPack } from "../packs.js";
 import { getSettings, setSettings, ImporterSettings, getAIConfig } from "../settings.js";
 import { html as entryHtml } from "../convert/common.js";
 import { Workshop } from "../workshop.js";
-import { getImageConfig } from "../settings.js";
+import { getImageConfig, switchAIProvider, configuredProviders } from "../settings.js";
+import { PROVIDERS } from "../ai.js";
 
 const { ApplicationV2 } = foundry.applications.api;
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -163,7 +164,7 @@ export class ImporterApp extends ApplicationV2 {
         <button type="button" data-act="partnered"><i class="fa-solid fa-handshake"></i> Partnered (${getSettings().partnered.length})</button>
         <label class="ki-toggle"><input type="checkbox" data-hide-existing ${this.hideExisting ? "checked" : ""}> Vorhandene ausblenden</label>
         <span class="ki-spacer"></span>
-        <span class="ki-ai-state ${ai.enabled ? "on" : ""}" title="KI-Anbindung"><i class="fa-solid fa-robot"></i> ${ai.enabled ? esc(ai.provider) : "KI aus"}</span>
+        ${aiSwitch(ai)}
         <button type="button" data-act="settings"><i class="fa-solid fa-gears"></i></button>
       </div>
       ${this.targetHtml()}
@@ -224,6 +225,7 @@ export class ImporterApp extends ApplicationV2 {
             <button type="button" data-ws="reset" ${ws.busy ? "disabled" : ""}><i class="fa-solid fa-broom"></i> Neu</button>
             <button type="button" data-act="settings"><i class="fa-solid fa-gears"></i></button>
           </div>
+          ${aiSwitch(ai)}
         </div>
       </section>
       <aside class="ki-ws-preview">${doc ? `
@@ -352,6 +354,7 @@ export class ImporterApp extends ApplicationV2 {
     s?.addEventListener("input", () => { clearTimeout(this._st); this._st = setTimeout(() => { this.search = s.value; this.page = 1; this.render(); }, 250); });
     root.querySelector("[data-hide-existing]")?.addEventListener("change", (ev) => { this.hideExisting = ev.target.checked; this.render(); });
     root.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", (ev) => this.onAction(b.dataset.act, ev)));
+    root.querySelectorAll("[data-ai-switch]").forEach((sel) => sel.addEventListener("change", async () => { await switchAIProvider(sel.value); this.render(); }));
     root.querySelectorAll("[data-ws]").forEach((b) => b.addEventListener("click", () => this.wsAction(b.dataset.ws)));
     root.querySelectorAll("[data-ws-icon]").forEach((im) => im.addEventListener("click", () => { this.ws.setIcon(im.dataset.wsIcon); this.render(); }));
     const ta = root.querySelector("[data-ws-input]");
@@ -556,4 +559,12 @@ function previewStats(doc) {
     return `<li><i class="fa-solid fa-wand-sparkles"></i> ${esc(e.name)} <small>${e.transfer ? "(am Träger)" : "(aufs Ziel)"}${e.disabled ? " · aus" : ""}${l ? ` · Licht ${l.bright}/${l.dim} ft` : ""}${ch ? ` · ${esc(ch)}` : ""}${e.statuses?.length ? ` · ${esc(e.statuses.join(", "))}` : ""}</small></li>`;
   });
   return `${rows.length ? `<p>${rows.map(esc).join(" · ")}</p>` : ""}${acts.length || fx.length ? `<ul class="ki-ws-list">${acts.join("")}${fx.join("")}</ul>` : ""}`;
+}
+
+/** Schnellwahl der KI (nur Anbieter mit hinterlegtem Zugang). */
+function aiSwitch(ai) {
+  const list = configuredProviders();
+  if (!list.length) return `<span class="ki-ai-state" title="KI in den Einstellungen einrichten"><i class="fa-solid fa-robot"></i> KI aus</span>`;
+  return `<label class="ki-ai-state ${ai.enabled ? "on" : ""}" title="KI wechseln"><i class="fa-solid fa-robot"></i>
+    <select data-ai-switch><option value="" ${ai.enabled ? "" : "selected"}>KI aus</option>${list.map((k) => `<option value="${k}" ${ai.enabled && ai.provider === k ? "selected" : ""}>${esc(PROVIDERS[k].label.split(" (")[0])}</option>`).join("")}</select></label>`;
 }

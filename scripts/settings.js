@@ -18,15 +18,36 @@ const IMG_DEFAULTS = { provider: "none", base: "", model: "", key: "", sameKey: 
 export const getImageConfig = () => {
   const c = { ...IMG_DEFAULTS, ...(game.settings.get(ID, "image") ?? {}) };
   // Gleicher Schlüssel wie die Text-KI (Gemini/OpenAI)
-  if (c.sameKey && !c.key) { const ai = getAIConfig(); if (ai.provider === c.provider) c.key = ai.key; }
+  // Gleicher Schlüssel wie der hinterlegte Text-KI-Zugang desselben Anbieters
+  if (c.sameKey && !c.key) c.key = getAIRaw().profiles?.[c.provider]?.key ?? "";
   return c;
 };
 export const setImageConfig = (patch) => game.settings.set(ID, "image", { ...(game.settings.get(ID, "image") ?? {}), ...patch });
 
 export const getSettings = () => ({ ...WORLD_DEFAULTS, ...(game.settings.get(ID, "config") ?? {}) });
 export const setSettings = (patch) => game.settings.set(ID, "config", { ...getSettings(), ...patch });
-export const getAIConfig = () => ({ ...AI_DEFAULTS, ...(game.settings.get(ID, "ai") ?? {}) });
-export const setAIConfig = (patch) => game.settings.set(ID, "ai", { ...getAIConfig(), ...patch });
+const PROFILE_KEYS = ["base", "model", "key", "rpm", "batch", "jsonMode"];
+/** Gespeicherte Rohdaten inkl. Profile je Anbieter (alte Einstellungen werden übernommen). */
+export function getAIRaw() {
+  const raw = { ...AI_DEFAULTS, ...(game.settings.get(ID, "ai") ?? {}) };
+  raw.profiles = { ...(raw.profiles ?? {}) };
+  if (!raw.profiles[raw.provider] && (raw.key || raw.model || raw.base)) raw.profiles[raw.provider] = Object.fromEntries(PROFILE_KEYS.map((k) => [k, raw[k]]));
+  return raw;
+}
+/** Aktive KI = gewählter Anbieter mit seinem gespeicherten Profil. */
+export const getAIConfig = () => {
+  const raw = getAIRaw();
+  const prof = raw.profiles[raw.provider] ?? {};
+  return { ...raw, base: prof.base ?? "", model: prof.model ?? "", key: prof.key ?? "", rpm: prof.rpm ?? (raw.provider === "strata" || raw.provider === "local" ? 60 : 10), batch: prof.batch ?? (raw.provider === "strata" || raw.provider === "local" ? 3 : 5), jsonMode: prof.jsonMode ?? true };
+};
+export const setAIConfig = (patch) => game.settings.set(ID, "ai", { ...getAIRaw(), ...patch });
+/** Nur den Anbieter wechseln (Schnellwahl im Import-Fenster). */
+export const switchAIProvider = (provider) => setAIConfig(provider ? { provider, enabled: true } : { enabled: false });
+/** Anbieter, für die schon etwas hinterlegt ist. */
+export const configuredProviders = () => {
+  const raw = getAIRaw();
+  return Object.keys(PROVIDERS).filter((k) => { const p = raw.profiles[k]; return p && (p.key || p.model || (!PROVIDERS[k].needsKey && p.base !== undefined)); });
+};
 
 export function registerSettings() {
   game.settings.register(ID, "config", { scope: "world", config: false, type: Object, default: WORLD_DEFAULTS });
@@ -66,6 +87,7 @@ export class ImporterSettings extends ApplicationV2 {
       <fieldset><legend><i class="fa-solid fa-robot"></i> KI-Anbindung <small>(nur in diesem Browser gespeichert)</small></legend>
         <label class="ki-row"><input type="checkbox" name="ai.enabled" ${ai.enabled ? "checked" : ""}> KI verwenden</label>
         <label class="ki-row">Anbieter <select name="ai.provider" data-provider>${prov}</select></label>
+        <p class="ki-saved" data-saved-list>${savedList(getAIRaw().profiles)}</p>
         <div class="ki-guide" data-provider-hint>${providerHint(ai.provider)}</div>
         <label class="ki-row">Adresse <input type="text" name="ai.base" value="${esc(ai.base)}" placeholder="${esc(P.base)}"></label>
         <label class="ki-row">API-Schlüssel <input type="password" name="ai.key" value="${esc(ai.key)}" placeholder="${P.needsKey ? "erforderlich" : "nicht nötig"}" autocomplete="off"></label>
@@ -119,7 +141,23 @@ export class ImporterSettings extends ApplicationV2 {
   _onRender(context, options) {
     super._onRender?.(context, options);
     const root = this.element;
+    // Profile je Anbieter: beim Wechsel aktuelle Felder merken und die des neuen Anbieters laden
+    this._profiles ??= structuredClone(getAIRaw().profiles);
+    this._prov ??= getAIRaw().provider;
+    const fieldsOf = () => ({ base: root.querySelector('[name="ai.base"]').value.trim(), model: root.querySelector('[name="ai.model"]').value.trim(), key: root.querySelector('[name="ai.key"]').value.trim(), rpm: Number(root.querySelector('[name="ai.rpm"]').value) || 10, batch: Number(root.querySelector('[name="ai.batch"]').value) || 5, jsonMode: root.querySelector('[name="ai.jsonMode"]').checked });
+    this._fieldsOf = fieldsOf;
     root.querySelector("[data-provider]")?.addEventListener("change", (ev) => {
+      this._profiles[this._prov] = fieldsOf();
+      this._prov = ev.target.value;
+      const pr = this._profiles[this._prov] ?? {};
+      const local = ["strata", "local"].includes(this._prov);
+      root.querySelector('[name="ai.base"]').value = pr.base ?? "";
+      root.querySelector('[name="ai.model"]').value = pr.model ?? "";
+      root.querySelector('[name="ai.key"]').value = pr.key ?? "";
+      root.querySelector('[name="ai.rpm"]').value = pr.rpm ?? (local ? 60 : 10);
+      root.querySelector('[name="ai.batch"]').value = pr.batch ?? (local ? 3 : 5);
+      root.querySelector('[name="ai.jsonMode"]').checked = pr.jsonMode ?? true;
+      root.querySelector("[data-saved-list]").innerHTML = savedList(this._profiles);
       const p = PROVIDERS[ev.target.value];
       root.querySelector("[data-provider-hint]").innerHTML = providerHint(ev.target.value);
       root.querySelector('[name="ai.base"]').placeholder = p.base;
@@ -157,7 +195,10 @@ export class ImporterSettings extends ApplicationV2 {
     for (const k of Object.keys(KINDS)) if (f[`pack.${k}`]) targetPacks[k] = f[`pack.${k}`];
     const templatePacks = Object.keys(f).filter((k) => k.startsWith("tpl.") && f[k]).map((k) => k.slice(4));
     await setSettings({ folderLang: f.folderLang, skipByName: !!f.skipByName, useTemplates: !!f.useTemplates, variants: !!f.variants, mirrorArt: !!f.mirrorArt, iconStyle: f.iconStyle || "foundry", iconSize: Number(f.iconSize) || 256, targetPacks, templatePacks, dataUrl: f.dataUrl?.trim() ?? "", imgUrl: f.imgUrl?.trim() ?? "" });
-    await setAIConfig({ enabled: !!f["ai.enabled"], provider: f["ai.provider"], base: f["ai.base"]?.trim() ?? "", model: f["ai.model"]?.trim() ?? "", key: f["ai.key"]?.trim() ?? "", rpm: Number(f["ai.rpm"]) || 10, batch: Number(f["ai.batch"]) || 5, mode: f["ai.mode"], icons: !!f["ai.icons"], jsonMode: !!f["ai.jsonMode"] });
+    const profiles = { ...(this._profiles ?? getAIRaw().profiles) };
+    profiles[f["ai.provider"]] = { base: f["ai.base"]?.trim() ?? "", model: f["ai.model"]?.trim() ?? "", key: f["ai.key"]?.trim() ?? "", rpm: Number(f["ai.rpm"]) || 10, batch: Number(f["ai.batch"]) || 5, jsonMode: !!f["ai.jsonMode"] };
+    for (const [k, p] of Object.entries(profiles)) if (!p.key && !p.model && !p.base && PROVIDERS[k]?.needsKey) delete profiles[k];
+    await game.settings.set(ID, "ai", { enabled: !!f["ai.enabled"], provider: f["ai.provider"], mode: f["ai.mode"], icons: !!f["ai.icons"], profiles });
     const ik = f["img.key"]?.trim() ?? "";
     await setImageConfig({ provider: f["img.provider"], base: f["img.base"]?.trim() ?? "", model: f["img.model"]?.trim() ?? "", key: ik, sameKey: !ik, size: Number(f["img.size"]) || 256 });
     ui.notifications.info("Importer-Einstellungen gespeichert.");
@@ -245,4 +286,10 @@ function imageHint(k) {
       "Adresse: <code>http://127.0.0.1:7860</code> (Standard). Forge muss auf dem PC laufen, auf dem du Foundry als SL geöffnet hast."])}`
   };
   return G[k] ?? "";
+}
+
+/** Übersicht der hinterlegten Zugänge. */
+function savedList(profiles) {
+  const names = Object.entries(profiles ?? {}).filter(([k, p]) => PROVIDERS[k] && (p.key || p.model || p.base)).map(([k]) => PROVIDERS[k].label.split(" (")[0]);
+  return names.length ? `<i class="fa-solid fa-key"></i> Hinterlegt: ${names.join(", ")} – beim Wechsel des Anbieters werden Schlüssel und Modell automatisch geladen.` : `<i class="fa-solid fa-key"></i> Noch keine Zugänge hinterlegt. Jeder Anbieter merkt sich seinen eigenen Schlüssel und sein Modell.`;
 }

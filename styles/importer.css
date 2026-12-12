@@ -140,3 +140,8 @@
 .ascandir-ki .ki-ws-iconbtns button { width: auto; }
 .ascandir-ki .ki-ws-save { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--ki-line); }
 .ascandir-ki .ki-ws-save button { width: auto; }
+
+.ascandir-ki .ki-ai-state select { height: 26px; width: auto; min-width: 120px; }
+.ascandir-ki .ki-ai-state { display: flex; align-items: center; gap: 4px; }
+.ascandir-ki .ki-saved { color: var(--ki-muted); font-size: 12px; margin: 2px 0; }
+.ascandir-ki .ki-chat > .ki-ai-state { padding: 0 8px 6px; background: var(--ki-panel); }
