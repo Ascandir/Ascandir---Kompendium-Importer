@@ -8,6 +8,8 @@ import { Importer, ORDER } from "../importer.js";
 import { KINDS, createPack } from "../packs.js";
 import { getSettings, setSettings, ImporterSettings, getAIConfig } from "../settings.js";
 import { html as entryHtml } from "../convert/common.js";
+import { Workshop } from "../workshop.js";
+import { getImageConfig } from "../settings.js";
 
 const { ApplicationV2 } = foundry.applications.api;
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -22,7 +24,8 @@ const TABS = [
   { kind: "optfeature", label: "Klassenoptionen", icon: "fa-list-check" },
   { kind: "race", label: "Spezies", icon: "fa-people-group" },
   { kind: "background", label: "Hintergründe", icon: "fa-scroll" },
-  { kind: "class", label: "Klassen", icon: "fa-shield-halved" }
+  { kind: "class", label: "Klassen", icon: "fa-shield-halved" },
+  { kind: "workshop", label: "KI-Werkstatt", icon: "fa-wand-magic-sparkles" }
 ];
 
 /** Spalten der Liste je Typ. */
@@ -78,7 +81,7 @@ export class ImporterApp extends ApplicationV2 {
       this.catalog.loaded = new Set([...this.catalog.loaded].filter((k) => k.startsWith("base")));
     }
     if (["monster", "item"].includes(this.kind)) await this.catalog.loadExtra(this.kind, (t) => { this.loading = t; this._setLoading(); });
-    await this.loadExisting(this.kind);
+    if (this.kind !== "workshop") await this.loadExisting(this.kind);
     this.loading = null;
   }
 
@@ -143,6 +146,7 @@ export class ImporterApp extends ApplicationV2 {
       }
       return root;
     }
+    if (this.kind === "workshop") { root.innerHTML = this.tabsHtml() + this.workshopHtml(); return root; }
     const items = this.filtered();
     const sel = this.sel();
     const cols = COLUMNS[this.kind];
@@ -151,7 +155,7 @@ export class ImporterApp extends ApplicationV2 {
     const ai = getAIConfig();
     const activeFilters = Object.values(this.filters[this.kind] ?? {}).reduce((s, o) => s + Object.values(o).filter(Boolean).length, 0);
     root.innerHTML = `
-      <nav class="ki-tabs">${TABS.map((t) => `<a class="${t.kind === this.kind ? "active" : ""}" data-tab="${t.kind}"><i class="fa-solid ${t.icon}"></i> ${t.label}${this.selected[t.kind]?.size ? ` <b>${this.selected[t.kind].size}</b>` : ""}</a>`).join("")}</nav>
+      ${this.tabsHtml()}
       <div class="ki-toolbar">
         <input type="search" data-search placeholder="Suchen … (Name oder Quellenkürzel, z. B. XPHB)" value="${esc(this.search)}">
         <button type="button" data-act="filters" class="${this.showFilters ? "on" : ""}"><i class="fa-solid fa-filter"></i> Filter${activeFilters ? ` (${activeFilters})` : ""}</button>
@@ -183,6 +187,7 @@ export class ImporterApp extends ApplicationV2 {
         <button type="button" data-act="sel-filtered" ${this.running ? "disabled" : ""}><i class="fa-solid fa-check-double"></i> Gefilterte auswählen</button>
         <button type="button" data-act="sel-none" ${this.running ? "disabled" : ""}><i class="fa-solid fa-eraser"></i> Auswahl leeren</button>
         <span class="ki-spacer"></span>
+        <button type="button" data-act="reicon" ${this.running ? "disabled" : ""} title="Icons aller bereits importierten Einträge dieses Reiters im aktuellen Icon-Stil neu zuweisen"><i class="fa-solid fa-images"></i> Icons erneuern</button>
         <button type="button" data-act="reprocess" ${this.running || !ai.enabled ? "disabled" : ""} title="Markierte Einträge im Kompendium mit der KI fertigstellen"><i class="fa-solid fa-robot"></i> KI-Nachbearbeitung</button>
         ${this.running ? `<button type="button" data-act="cancel" class="ki-danger"><i class="fa-solid fa-stop"></i> Abbrechen</button>`
           : `<button type="button" data-act="import" class="ki-primary" ${totalSel ? "" : "disabled"}><i class="fa-solid fa-file-import"></i> ${totalSel} importieren</button>`}
@@ -192,6 +197,77 @@ export class ImporterApp extends ApplicationV2 {
         <ol class="ki-log" data-log>${this.logLines.slice(-60).map((l) => `<li class="${l.level}">${esc(l.msg)}</li>`).join("")}</ol>
       </div>`;
     return root;
+  }
+
+  tabsHtml() {
+    return `<nav class="ki-tabs">${TABS.map((t) => `<a class="${t.kind === this.kind ? "active" : ""} ${t.kind === "workshop" ? "ki-tab-ws" : ""}" data-tab="${t.kind}"><i class="fa-solid ${t.icon}"></i> ${t.label}${this.selected[t.kind]?.size ? ` <b>${this.selected[t.kind].size}</b>` : ""}</a>`).join("")}</nav>`;
+  }
+
+  /* ---------------- KI-Werkstatt ---------------- */
+
+  workshopHtml() {
+    const ws = (this.ws ??= new Workshop(this.catalog));
+    const ai = getAIConfig();
+    const img = getImageConfig();
+    const msgs = ws.messages.map((m) => `<li class="ki-msg ${m.role}">${m.role === "user" ? "" : '<i class="fa-solid fa-robot"></i> '}${esc(m.content).replace(/\n/g, "<br>")}</li>`).join("");
+    const doc = ws.doc;
+    const where = doc ? (() => { const st = getSettings(); const k = ws.draft.kind; const pk = game.packs.get(st.targetPacks?.[k] || `world.${KINDS[k].name}`); return `${pk ? pk.title : `Ascandir: ${KINDS[k].label}`} → KI-Werkstatt`; })() : "";
+    return `<div class="ki-ws">
+      <section class="ki-chat">
+        <ol class="ki-msgs" data-msgs>${msgs || `<li class="ki-msg assistant intro"><i class="fa-solid fa-robot"></i> Beschreib mir, was du brauchst – Gegenstand, Zauber, Talent, Klassenoption oder Monster. Zum Beispiel:<br><em>„Ich brauche eine schwere Rüstung, Grundlage Plattenrüstung, +2, und sie kann leuchten: 20 ft hell, dann 20 ft dämmrig. Name: Radiant Plate Armor.“</em><br>Danach kannst du einfach weiter Änderungen schreiben („mach sie legendär“, „Leuchten als Bonusaktion“ …).</li>`}
+          ${ws.busy ? `<li class="ki-msg assistant"><i class="fa-solid fa-spinner fa-spin"></i> denkt nach …</li>` : ""}</ol>
+        ${ai.enabled ? "" : `<p class="ki-warn"><i class="fa-solid fa-triangle-exclamation"></i> Keine KI eingerichtet – oben rechts auf das Zahnrad.</p>`}
+        <div class="ki-input">
+          <textarea data-ws-input rows="3" placeholder="Nachricht an die KI … (Enter = senden, Umschalt+Enter = neue Zeile)" ${ws.busy || !ai.enabled ? "disabled" : ""}></textarea>
+          <div class="ki-input-btns">
+            <button type="button" data-ws="send" class="ki-primary" ${ws.busy || !ai.enabled ? "disabled" : ""}><i class="fa-solid fa-paper-plane"></i> Senden</button>
+            <button type="button" data-ws="reset" ${ws.busy ? "disabled" : ""}><i class="fa-solid fa-broom"></i> Neu</button>
+            <button type="button" data-act="settings"><i class="fa-solid fa-gears"></i></button>
+          </div>
+        </div>
+      </section>
+      <aside class="ki-ws-preview">${doc ? `
+        <div class="ki-ws-head">
+          <img src="${esc(doc.img)}" class="ki-ws-img">
+          <div><h3>${esc(doc.name)}</h3><p class="ki-src-line">${esc(previewType(doc))}</p></div>
+        </div>
+        <div class="ki-ws-stats">${previewStats(doc)}</div>
+        <div class="ki-ws-icons"><b>Icon wählen:</b><div class="ki-ws-grid">${ws.iconCandidates.map((p) => `<img src="${esc(p)}" data-ws-icon="${esc(p)}" class="${p === doc.img ? "on" : ""}" title="${esc(p.split("/").pop())}">`).join("")}</div>
+          <div class="ki-ws-iconbtns">
+            <button type="button" data-ws="genicon" ${ws.busy || !img.provider || img.provider === "none" ? "disabled" : ""} title="${img.provider === "none" ? "Bild-KI in den Einstellungen einrichten" : "Eigenes Icon mit der Bild-KI malen lassen"}"><i class="fa-solid fa-paintbrush"></i> Icon mit Bild-KI erzeugen</button>
+            <button type="button" data-ws="pickicon"><i class="fa-solid fa-folder-open"></i> Eigenes Bild wählen</button>
+          </div></div>
+        <div class="ki-body">${doc.system?.description?.value ?? ""}</div>
+        <div class="ki-ws-save"><span>Speichern in: <b>${esc(where)}</b></span>
+          <button type="button" data-ws="save" class="ki-primary" ${ws.busy ? "disabled" : ""}><i class="fa-solid fa-floppy-disk"></i> Im Kompendium speichern</button></div>`
+        : `<p class="ki-hint">Hier erscheint die Vorschau, sobald die KI etwas erstellt hat.</p>`}</aside>
+    </div>`;
+  }
+
+  async wsAction(act) {
+    const ws = this.ws;
+    const run = async (fn) => {
+      ws.busy = true; this.render();
+      try { await fn(); } catch (e) { console.error(e); ui.notifications.error(e.message); ws.messages.push({ role: "assistant", content: `Fehler: ${e.message}` }); }
+      ws.busy = false; this.render();
+    };
+    if (act === "send") {
+      const ta = this.element.querySelector("[data-ws-input]");
+      const text = ta?.value.trim();
+      if (!text) return;
+      return run(() => ws.send(text));
+    }
+    if (act === "reset") { ws.reset(); return this.render(); }
+    if (act === "genicon") return run(() => ws.generateIcon());
+    if (act === "pickicon") {
+      const FP = foundry.applications.apps.FilePicker.implementation;
+      return new FP({ type: "image", current: ws.doc?.img, callback: (p) => { ws.setIcon(p); this.render(); } }).render(true);
+    }
+    if (act === "save") return run(async () => {
+      const d = await ws.save();
+      ui.notifications.info(`„${d.name}“ gespeichert.`);
+      ws.messages.push({ role: "assistant", content: `Gespeichert: „${d.name}“ liegt jetzt im Kompendium (Ordner „KI-Werkstatt“).` });
+    });
   }
 
   /** Zeile „Ziel“: Kompendium, Startordner, Unterordner. */
@@ -269,13 +345,19 @@ export class ImporterApp extends ApplicationV2 {
         this.loading = "Daten werden geladen …"; await this.render();
         try { await this.ensureData(); } catch (e) { this.loading = null; ui.notifications.error(e.message); }
       }
-      else await this.loadExisting(this.kind);
+      else if (this.kind !== "workshop") await this.loadExisting(this.kind);
       this.render();
     }));
     const s = root.querySelector("[data-search]");
     s?.addEventListener("input", () => { clearTimeout(this._st); this._st = setTimeout(() => { this.search = s.value; this.page = 1; this.render(); }, 250); });
     root.querySelector("[data-hide-existing]")?.addEventListener("change", (ev) => { this.hideExisting = ev.target.checked; this.render(); });
     root.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", (ev) => this.onAction(b.dataset.act, ev)));
+    root.querySelectorAll("[data-ws]").forEach((b) => b.addEventListener("click", () => this.wsAction(b.dataset.ws)));
+    root.querySelectorAll("[data-ws-icon]").forEach((im) => im.addEventListener("click", () => { this.ws.setIcon(im.dataset.wsIcon); this.render(); }));
+    const ta = root.querySelector("[data-ws-input]");
+    ta?.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); this.wsAction("send"); } });
+    const ml = root.querySelector("[data-msgs]"); if (ml) ml.scrollTop = ml.scrollHeight;
+    if (ta && !this.ws?.busy) ta.focus();
     root.querySelector("[data-target-pack]")?.addEventListener("change", async (ev) => {
       let val = ev.target.value;
       if (val === "__new__") {
@@ -352,6 +434,7 @@ export class ImporterApp extends ApplicationV2 {
     if (act === "cancel") { this.cancel = true; this.log("Wird nach dem aktuellen Paket angehalten …", "warn"); return; }
     if (act === "import") return this.runImport();
     if (act === "reprocess") return this.runReprocess();
+    if (act === "reicon") return this.runReicon();
   }
 
   /* ---------------- Partnered ---------------- */
@@ -426,6 +509,18 @@ export class ImporterApp extends ApplicationV2 {
     this.render();
   }
 
+  async runReicon() {
+    const ok = await foundry.applications.api.DialogV2.confirm({ window: { title: "Icons erneuern" }, content: `<p>Alle Einträge im Ziel-Kompendium für „${esc(KINDS[this.kind].label)}“, die der Importer angelegt hat, bekommen ein neues Icon im eingestellten Stil. Einträge aus der KI-Werkstatt und selbst geänderte Bilder (außerhalb der Importer-Ordner) bleiben unverändert.</p>` });
+    if (!ok) return;
+    this.running = true; this.cancel = false; this.logLines = []; this._pct = 0;
+    this.render();
+    const imp = new Importer(this.catalog, { progress: (t, d, n) => this.setProgress(t, d, n), log: (m, l) => this.log(m, l), isCancelled: () => this.cancel });
+    try { const n = await imp.reicon(this.kind); this.log(`${n} Icons erneuert.`, "ok"); }
+    catch (e) { this.log(e.message, "error"); console.error(e); }
+    this.running = false;
+    this.render();
+  }
+
   async runReprocess() {
     this.running = true; this.cancel = false; this.logLines = []; this._pct = 0;
     this.render();
@@ -435,4 +530,30 @@ export class ImporterApp extends ApplicationV2 {
     this.running = false;
     this.render();
   }
+}
+
+/* ---------------- Vorschau-Helfer ---------------- */
+
+function previewType(doc) {
+  const s = doc.system ?? {};
+  const R = { common: "Common", uncommon: "Uncommon", rare: "Rare", veryRare: "Very Rare", legendary: "Legendary", artifact: "Artifact" };
+  if (doc.type === "spell") return `${s.level ? `Level ${s.level}` : "Cantrip"} · ${s.school ?? ""}`;
+  if (doc.type === "npc") return `CR ${s.details?.cr ?? "?"} · ${s.details?.type?.value ?? ""}`;
+  return [doc.type, s.type?.value, R[s.rarity], s.attunement === "required" ? "Attunement" : ""].filter(Boolean).join(" · ");
+}
+
+function previewStats(doc) {
+  const s = doc.system ?? {};
+  const rows = [];
+  if (s.armor?.value) rows.push(`RK ${s.armor.value}${s.armor.magicalBonus ? ` (+${s.armor.magicalBonus})` : ""}`);
+  if (s.damage?.base?.denomination) rows.push(`Schaden ${s.damage.base.number}d${s.damage.base.denomination} ${(s.damage.base.types ?? []).join("/")}${s.magicalBonus ? ` (+${s.magicalBonus})` : ""}`);
+  if (s.uses?.max) rows.push(`Ladungen/Nutzungen ${s.uses.max}`);
+  if (doc.type === "npc") rows.push(`RK ${s.attributes?.ac?.flat} · TP ${s.attributes?.hp?.max} · ${(doc.items ?? []).length} Aktionen/Merkmale`);
+  const acts = Object.values(s.activities ?? {}).map((a) => `<li><i class="fa-solid fa-bolt"></i> ${esc(a.name || a.type)} <small>(${esc(a.type)}${a.activation?.type ? `, ${esc(a.activation.type)}` : ""})</small></li>`);
+  const fx = (doc.effects ?? []).map((e) => {
+    const l = e.flags?.[ID]?.light;
+    const ch = (e.system?.changes ?? []).map((c) => `${c.key.replace(/^system\./, "")} ${c.value}`).join(", ");
+    return `<li><i class="fa-solid fa-wand-sparkles"></i> ${esc(e.name)} <small>${e.transfer ? "(am Träger)" : "(aufs Ziel)"}${e.disabled ? " · aus" : ""}${l ? ` · Licht ${l.bright}/${l.dim} ft` : ""}${ch ? ` · ${esc(ch)}` : ""}${e.statuses?.length ? ` · ${esc(e.statuses.join(", "))}` : ""}</small></li>`;
+  });
+  return `${rows.length ? `<p>${rows.map(esc).join(" · ")}</p>` : ""}${acts.length || fx.length ? `<ul class="ki-ws-list">${acts.join("")}${fx.join("")}</ul>` : ""}`;
 }

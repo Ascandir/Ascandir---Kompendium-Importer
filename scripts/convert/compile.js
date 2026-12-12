@@ -4,7 +4,7 @@
  * Regeln und KI erzeugen beide dasselbe einfache Format (siehe AUTOMATION_SCHEMA in ai.js).
  * Dieser Compiler prüft es und baut daraus gültige Daten für Foundry v14 / dnd5e 6.
  */
-import { rid, lc, diceParts, DAMAGE_TYPES, CONDITIONS, abilityKey, uniq } from "./common.js";
+import { ID, rid, lc, diceParts, DAMAGE_TYPES, CONDITIONS, abilityKey, uniq } from "./common.js";
 
 const ACT_TYPES = new Set(["attack", "save", "damage", "heal", "utility", "check", "cast"]);
 const MODES = new Set(["add", "override", "upgrade", "downgrade", "multiply"]);
@@ -62,14 +62,19 @@ export function compileEffect(e, { origin = null, magical = true, img = null, de
   const statuses = uniq((e.statuses ?? []).map(lc).filter((s) => CONDITIONS.includes(s) || ["bleeding", "burning", "concentrating", "cursed", "dead", "diseased", "dodging", "flying", "hiding", "marked", "silenced", "sleeping", "surprised", "transformed"].includes(s)));
   const changes = (e.changes ?? []).map(cleanChange).filter(Boolean);
   const seconds = Number(e.seconds ?? defaultSeconds) || null;
+  const light = e.light && (Number(e.light.bright) || Number(e.light.dim)) ? {
+    bright: Math.max(0, Number(e.light.bright) || 0), dim: Math.max(0, Number(e.light.dim) || 0),
+    color: /^#[0-9a-f]{6}$/i.test(e.light.color ?? "") ? e.light.color : "", alpha: Number(e.light.alpha) || 0.5,
+    animation: ["torch", "pulse", "chroma", "wave", "fog", "sunburst", "dome", "emanation", "hexa", "ghost", "energy", "roiling", "hole", "vortex", "witchwave", "rainbowswirl", "radialrainbow", "fairy", "grid", "starlight", "smokepatch", "flame", "revolving", "siren"].includes(e.light.animation) ? e.light.animation : ""
+  } : null;
   return {
     _id: rid(), name: String(e.name || "Effect").slice(0, 120),
     img: e.img || img || (statuses[0] ? `systems/dnd5e/icons/svg/statuses/${statuses[0]}.svg` : "icons/svg/aura.svg"),
-    type: "base", transfer: !!e.transfer, disabled: false, statuses,
+    type: "base", transfer: !!e.transfer, disabled: !!e.startDisabled, statuses,
     system: { changes, magical },
     duration: seconds ? { value: seconds, units: "seconds", expiry: "turnStart", expired: false } : { value: null, units: "seconds", expiry: null, expired: false },
     description: e.description ? `<p>${String(e.description)}</p>` : "",
-    origin, tint: "#ffffff", showIcon: 1, flags: {}
+    origin, tint: "#ffffff", showIcon: 1, flags: light ? { [ID]: { light } } : {}
   };
 }
 
@@ -107,11 +112,12 @@ export function compileAutomation(spec, ctx = {}) {
   const effects = [];
   for (const e of effSpecs) {
     const fx = compileEffect(e, { origin: ctx.origin, defaultSeconds: ctx.defaultSeconds, img: e.img });
-    if (!fx.statuses.length && !fx.system.changes.length && !e.keepEmpty && !e.description) continue;
+    if (!fx.statuses.length && !fx.system.changes.length && !e.keepEmpty && !e.description && !fx.flags[ID]?.light) continue;
     effIds.set(String(e.id ?? e.name), fx._id);
     effects.push(fx);
   }
   const activities = {};
+  const toggles = {};
   let sort = 0;
   for (const a of Array.isArray(spec?.activities) ? spec.activities : []) {
     const type = ACT_TYPES.has(a?.type) ? a.type : "utility";
@@ -170,10 +176,11 @@ export function compileAutomation(spec, ctx = {}) {
     } else if (type === "cast") {
       if (!a.spell?.uuid) { out.type = "utility"; } else out.spell = { uuid: a.spell.uuid, level: a.spell.level ?? null, challenge: { override: false }, properties: ["vocal", "somatic", "material"], spellbook: true };
     }
+    if (a.toggle && effIds.has(String(a.toggle))) { toggles[_id] = effIds.get(String(a.toggle)); out.type = "utility"; }
     if (out.type === "utility") out.roll = { prompt: false, visible: false, name: "", formula: a.roll && validFormula(String(a.roll)) ? String(a.roll) : "" };
     activities[_id] = out;
   }
-  return { activities, effects };
+  return { activities, effects, toggles };
 }
 
 /** Prüft einen Bauplan grob (für KI-Antworten). Gibt eine Fehlerliste zurück. */

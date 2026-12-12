@@ -58,9 +58,25 @@ Einstellungen → „Importer & KI einrichten“. Schlüssel und Einstellungen l
 
 „Modelle laden“ holt die verfügbaren Modelle des Anbieters, „Verbindung testen“ prüft alles. Ist das Tageslimit erreicht, pausiert die KI, der Import läuft weiter und markiert den Rest für später.
 
+## KI-Werkstatt
+
+Reiter **„KI-Werkstatt“**: Im Chat beschreiben, was du brauchst – Gegenstand, Zauber, Talent, Klassenoption oder Monster. Beispiel:
+
+> Ich brauche eine schwere Rüstung, Grundlage Plattenrüstung, +2, und sie kann leuchten: 20 ft hell, dann 20 ft dämmrig. Name: Radiant Plate Armor.
+
+Die KI schreibt den Inhalt im 5e.tools-Format, der Importer baut daraus funktionierende dnd5e-Daten (Grundwerte vom Basisgegenstand, Boni, Aktivitäten, Effekte). Rechts erscheint die Vorschau; Änderungen einfach weiter in den Chat schreiben. Icon aus Vorschlägen der Foundry-Sammlung wählen, eigenes Bild wählen oder per **Bild-KI** malen lassen (Gemini, OpenAI oder lokal Stable Diffusion/Forge). „Im Kompendium speichern“ legt den Eintrag im Ordner „KI-Werkstatt“ ab.
+
+**Leuchten:** Effekte können Licht haben (hell/dämmrig, Farbe, Animation). Mit einer Umschalt-Aktivität („Light On/Off“) schaltet man es an und aus; das Token des Trägers leuchtet dann (nur solange der Gegenstand angelegt bzw. eingestimmt ist).
+
+## Lokale KI, wenn Foundry auf einem anderen Rechner läuft
+
+Die KI-Anfragen schickt **dein Browser bzw. Foundry-Client**, nicht der Foundry-Server. Läuft Foundry z. B. auf einem NUC und die KI (Strata, LM Studio, Ollama) auf deinem Gaming-PC, importierst du einfach vom Gaming-PC aus: `127.0.0.1` ist dann dein Gaming-PC. Der Server rechnet nichts.
+
 ## Icons & Bilder
 
-Alle Icons stammen von **[game-icons.net](https://game-icons.net)** (über 4000 Motive, CC BY 3.0) und werden beim Import im gleichen Stil gerendert: Farbverlauf je Zauberschule bzw. Seltenheit (Monster rot, Talente bronze, Klassen petrol …), Bronzerahmen, helles Motiv. Gespeichert werden sie als WebP im Foundry-Datenordner unter `ascandir-kompendium/icons/…` (ein Kompendium kann selbst keine Bilder enthalten, es verweist darauf). Gleiches Motiv + gleiche Farbe = eine Datei, das spart Platz.
+**Standard: Foundry/dnd5e-Icons.** Die gemalten Icons, die Foundry mitbringt und dnd5e für das SRD benutzt. SRD-Einträge behalten ihr Original-Icon, alles andere bekommt per Stichwort-Suche (Name, Schadensart, Schule, Gegenstandsart, Farbe) ein passendes Icon aus derselben Sammlung. Es wird nichts hochgeladen. Knopf **„Icons erneuern“** tauscht die Icons bereits importierter Einträge aus.
+
+Alternativ (Einstellung „Icon-Stil“): Icons von **[game-icons.net](https://game-icons.net)** (über 4000 Motive, CC BY 3.0), beim Import im gleichen Stil gerendert: Farbverlauf je Zauberschule bzw. Seltenheit (Monster rot, Talente bronze, Klassen petrol …), Bronzerahmen, helles Motiv. Gespeichert werden sie als WebP im Foundry-Datenordner unter `ascandir-kompendium/icons/…` (ein Kompendium kann selbst keine Bilder enthalten, es verweist darauf). Gleiches Motiv + gleiche Farbe = eine Datei, das spart Platz.
 
 Monster-Token und -Porträts kommen von 5e.tools und werden ebenfalls lokal gespeichert (`ascandir-kompendium/bestiary/…`, abschaltbar).
 

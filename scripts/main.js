@@ -5,6 +5,7 @@
 import { ID } from "./convert/common.js";
 import { registerSettings, ImporterSettings } from "./settings.js";
 import { ImporterApp } from "./app/importer-app.js";
+import { registerLightHooks } from "./light.js";
 
 const open = () => {
   if (!game.user.isGM) return ui.notifications.warn("Nur der Spielleiter kann importieren.");
@@ -14,6 +15,7 @@ const open = () => {
 
 Hooks.once("init", () => {
   registerSettings();
+  registerLightHooks();
   const mod = game.modules.get(ID);
   mod.api = { open, settings: () => new ImporterSettings().render({ force: true }) };
 });

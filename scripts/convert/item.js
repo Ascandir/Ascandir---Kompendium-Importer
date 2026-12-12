@@ -175,7 +175,18 @@ export function itemSpec(raw, data, { findSpell } = {}) {
   // Text-Muster nur für tragbare Gegenstände (keine Tränke)
   if (!["P", "SC"].includes(t)) {
     const tf = textEffects(rawTxt, { name: stripTags(raw.name) });
-    for (const c of tf.effects[0]?.changes ?? []) if (!changes.some((x) => x.key === c.key)) changes.push(c);
+    // Was die strukturierten Felder schon abdecken, nicht noch einmal aus dem Text übernehmen (sonst doppelter Bonus)
+    const isArmor = ["LA", "MA", "HA", "S"].includes(t);
+    const skip = (k) => ((raw.bonusAc || isArmor) && /^system\.attributes\.ac\./.test(k))
+      || ((raw.bonusWeapon || raw.bonusWeaponAttack || raw.bonusWeaponDamage) && /^system\.bonuses\.(mwak|rwak)\./.test(k))
+      || ((raw.bonusSpellAttack) && /^system\.bonuses\.(msak|rsak)\.attack/.test(k))
+      || (raw.bonusSavingThrow && k === "system.bonuses.abilities.save")
+      || (raw.bonusAbilityCheck && k === "system.bonuses.abilities.check")
+      || ((raw.resist || raw.immune || raw.vulnerable) && /^system\.traits\.d[riv]\./.test(k))
+      || (raw.conditionImmune && k === "system.traits.ci.value")
+      || (raw.ability && /^system\.abilities\./.test(k))
+      || (raw.modifySpeed && /^system\.attributes\.movement\./.test(k));
+    for (const c of tf.effects[0]?.changes ?? []) if (!skip(c.key) && !changes.some((x) => x.key === c.key)) changes.push(c);
   }
   if (changes.length) effects.push({ id: "passive", name: stripTags(raw.name), transfer: true, changes });
 

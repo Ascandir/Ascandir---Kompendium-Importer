@@ -12,6 +12,7 @@ import { compileAutomation } from "./convert/compile.js";
 import { PackTarget } from "./packs.js";
 import { TemplateIndex } from "./srd.js";
 import { IconMaker } from "./icons.js";
+import { CoreIcons } from "./coreicons.js";
 import { AIClient } from "./ai.js";
 import { getSettings, getAIConfig } from "./settings.js";
 
@@ -22,7 +23,7 @@ const RARITY_PAL = { none: "mundane", common: "common", uncommon: "uncommon", ra
 const ITEM_TYPES = ["weapon", "equipment", "consumable", "tool", "loot", "container"];
 
 /** Kontext-Stichworte für die Icon-Suche. */
-function iconQuery(kind, raw, doc) {
+export function iconQuery(kind, raw, doc) {
   const ctx = [];
   if (kind === "spell") {
     ctx.push(...(raw.damageInflict ?? []), ...(raw.conditionInflict ?? []));
@@ -67,6 +68,8 @@ export class Importer {
     this.aiBatch = Math.max(1, Number(ai.batch) || 5);
     this.templates = new TemplateIndex(this.s.templatePacks ?? []);
     this.icons = new IconMaker({ size: this.s.iconSize ?? 256 });
+    this.iconStyle = this.s.iconStyle ?? "foundry";
+    this.core = new CoreIcons();
     this.targets = {};
     this.stats = { created: 0, skipped: 0, templates: 0, rules: 0, ai: 0, aiOpen: 0, errors: 0 };
     this.spellDocCache = new Map();
@@ -118,7 +121,8 @@ export class Importer {
    */
   async run(selection) {
     await this.templates.load();
-    await this.icons.load();
+    if (this.iconStyle === "foundry") await this.core.load(null, (t) => this.progress(t));
+    else await this.icons.load();
     const kinds = ORDER.filter((k) => selection[k]?.length);
     const total = kinds.reduce((s, k) => s + selection[k].length, 0);
     let done = 0;
@@ -381,7 +385,7 @@ export class Importer {
   }
 
   applySpec(job, r) {
-    const { activities, effects } = compileAutomation(r.spec, job.ctx);
+    const { activities, effects, toggles } = compileAutomation(r.spec, job.ctx);
     if (!Object.keys(activities).length && !effects.length) { this.stats.aiOpen++; return; }
     // Basis-Angriff von Waffen behalten, wenn die KI keinen liefert
     const keepAttack = job.ctx.kind === "weapon" && !Object.values(activities).some((a) => a.type === "attack");
@@ -391,6 +395,7 @@ export class Importer {
     job.target.effects = [...keepPassive, ...effects];
     job.target.flags ??= {};
     job.target.flags[ID] = { ...(job.target.flags[ID] ?? {}), auto: "ai", needsAI: false, aiNotes: r.notes || "" };
+    if (Object.keys(toggles ?? {}).length) job.target.flags[ID].toggles = toggles;
     if (r.notes) job.target.system.description.value += `<p><em>Automatisierung: ${foundry.utils.escapeHTML?.(r.notes) ?? r.notes}</em></p>`;
     this.stats.ai++;
   }
@@ -415,23 +420,37 @@ export class Importer {
         tasks.push({ doc: d, q: iconQuery(k, main ? p.raw : {}, d), pal: paletteOf(k, main ? p.raw : {}, d) });
       }
     }
+    const foundryStyle = this.iconStyle === "foundry";
+    // Vorlagen (SRD) behalten im Foundry-Stil ihr eigenes Icon
+    const generic = (img) => !img || /^icons\/svg\//.test(img) || /systems\/dnd5e\/icons\/svg/.test(img) || /mystery-man/.test(img);
+    const todo = foundryStyle ? tasks.filter((t) => !(t.doc.flags?.[ID]?.auto === "template" && !generic(t.doc.img)) && !(t.doc.type === "spell" && !generic(t.doc.img) && kind === "monster")) : tasks;
+    for (const t of todo) { t.q.magic = !!(t.doc.system?.rarity && !["", "common"].includes(t.doc.system.rarity)) || (t.doc.system?.properties ?? []).includes?.("mgc"); }
+    const cands = (t, n) => (foundryStyle ? this.core.candidates(t.q, n) : this.icons.candidates(t.q, n).map((c) => c.name));
     // Optional: KI wählt aus den besten Kandidaten
     if (this.aiIcons && this.ai?.ready) {
-      for (let i = 0; i < tasks.length; i += 20) {
-        const part = tasks.slice(i, i + 20);
-        const entries = part.map((t, n) => ({ uid: `i${n}`, name: t.doc.name, text: String(t.doc.system?.description?.value ?? "").replace(/<[^>]+>/g, " "), candidates: this.icons.candidates(t.q, 12).map((c) => c.name) }));
+      for (let i = 0; i < todo.length; i += 20) {
+        const part = todo.slice(i, i + 20);
+        const entries = part.map((t, n) => ({ uid: `i${n}`, name: t.doc.name, text: String(t.doc.system?.description?.value ?? "").replace(/<[^>]+>/g, " "), candidates: cands(t, 12) }));
         try {
           const res = await this.ai.pickIcons(entries);
           part.forEach((t, n) => { t.pick = res.get(`i${n}`) ?? null; });
         } catch (e) { this.log(`KI-Icons: ${e.message}`, "warn"); break; }
       }
     }
+    if (foundryStyle) {
+      for (const t of todo) {
+        t.doc.img = this.core.pick(t.q, t.pick ?? null);
+        if (t.token && t.doc.prototypeToken) t.doc.prototypeToken.texture = { ...(t.doc.prototypeToken.texture ?? {}), src: t.doc.img };
+      }
+      await Promise.allSettled(art);
+      return;
+    }
     const run = async (t) => {
       t.doc.img = await this.icons.iconFor(t.q, t.pal, t.pick ?? null);
       if (t.token && t.doc.prototypeToken) t.doc.prototypeToken.texture = { ...(t.doc.prototypeToken.texture ?? {}), src: t.doc.img };
     };
     const all = [...art];
-    for (const t of tasks) {
+    for (const t of todo) {
       all.push(run(t));
       if (all.length >= 6) { await Promise.allSettled(all); all.length = 0; }
     }
@@ -453,6 +472,56 @@ export class Importer {
       p.doc.img = await this.icons.iconFor({ name: raw.name, kind: "monster", context: [] }, "monster");
       p.doc.prototypeToken.texture = { ...(p.doc.prototypeToken.texture ?? {}), src: p.doc.img };
     }
+  }
+
+  /* -------------------------------------------- */
+  /*  Icons erneuern                              */
+  /* -------------------------------------------- */
+
+  /** Icons aller importierten Einträge eines Kompendiums neu zuweisen. */
+  async reicon(kind) {
+    const t = await this.target(kind);
+    const foundryStyle = this.iconStyle === "foundry";
+    if (foundryStyle) await this.core.load(null, (x) => this.progress(x)); else await this.icons.load();
+    const list = this.cat.list(kind, { variants: this.s.variants !== false });
+    const byUid = new Map(list.map((e) => [e.uid, e]));
+    const docs = await t.pack.getDocuments();
+    const generic = (img) => !img || /^icons\/svg\//.test(img) || /systems\/dnd5e\/icons\/svg/.test(img) || /mystery-man/.test(img);
+    const iconOf = async (doc, k, raw) => {
+      const f = doc.flags?.[ID] ?? {};
+      if (foundryStyle && f.template) {
+        const tpl = await fromUuid(f.template).catch(() => null);
+        if (tpl?.img && !generic(tpl.img)) return tpl.img;
+      }
+      const q = iconQuery(k, raw ?? {}, doc);
+      q.magic = !!(doc.system?.rarity && !["", "common"].includes(doc.system.rarity));
+      return foundryStyle ? this.core.pick(q) : this.icons.iconFor(q, paletteOf(k, raw ?? {}, doc));
+    };
+    let n = 0;
+    const updates = [];
+    for (const [i, d] of docs.entries()) {
+      if (this.cancelled()) break;
+      const f = d.flags?.[ID];
+      if (!f?.uid || f.auto === "workshop") continue;
+      if (i % 25 === 0) this.progress(`Icons: ${d.name}`, i, docs.length);
+      const raw = byUid.get(f.uid)?.raw;
+      if (d.documentName === "Actor") {
+        const its = [];
+        for (const it of d.items) if (it.type !== "spell") its.push({ _id: it.id, img: await iconOf(it.toObject(), "monsterFeature", null) });
+        if (its.length) await d.updateEmbeddedDocuments("Item", its, { render: false });
+        n += its.length;
+        continue;
+      }
+      const k = d.type === "feat" && kind !== "feat" && kind !== "optfeature" ? (d.system?.type?.value === "race" ? "race" : d.system?.type?.value === "background" ? "background" : "class") : kind;
+      const img = await iconOf(d.toObject(), k, d.flags[ID].uid === byUid.get(f.uid)?.uid ? raw : null);
+      if (img && img !== d.img) updates.push({ _id: d.id, img });
+      if (updates.length >= 50) { await Item.implementation.updateDocuments(updates.splice(0), { pack: t.collection }); }
+      n++;
+    }
+    if (updates.length) await Item.implementation.updateDocuments(updates, { pack: t.collection });
+    t.refreshView();
+    this.progress("Fertig", docs.length, docs.length);
+    return n;
   }
 
   /* -------------------------------------------- */

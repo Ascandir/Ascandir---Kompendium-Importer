@@ -7,7 +7,8 @@ import { ID } from "./convert/common.js";
 import { validateSpec } from "./convert/compile.js";
 
 export const PROVIDERS = {
-  local: { label: "Lokale KI (LM Studio / Ollama / KoboldCpp)", kind: "openai", base: "http://localhost:1234/v1", model: "", needsKey: false, free: true },
+  strata: { label: "Strata (lokal auf deinem PC)", kind: "openai", base: "http://127.0.0.1:8080/v1", model: "", needsKey: false, free: true },
+  local: { label: "Andere lokale KI (LM Studio / Ollama / KoboldCpp)", kind: "openai", base: "http://localhost:1234/v1", model: "", needsKey: false, free: true },
   gemini: { label: "Google Gemini (kostenloser Tarif)", kind: "gemini", base: "https://generativelanguage.googleapis.com/v1beta", model: "gemini-flash-lite-latest", needsKey: true, free: true },
   openrouter: { label: "OpenRouter (kostenlose :free-Modelle)", kind: "openai", base: "https://openrouter.ai/api/v1", model: "openrouter/free", needsKey: true, free: true },
   groq: { label: "Groq (kostenloser Tarif)", kind: "openai", base: "https://api.groq.com/openai/v1", model: "llama-3.3-70b-versatile", needsKey: true, free: true },
@@ -16,10 +17,12 @@ export const PROVIDERS = {
   custom: { label: "Eigener OpenAI-kompatibler Endpunkt", kind: "openai", base: "", model: "", needsKey: false }
 };
 
-export const SCHEMA = `You convert D&D 5e rules text into an automation plan for Foundry VTT (dnd5e system v6).
+export const SCHEMA_HEAD = `You convert D&D 5e rules text into an automation plan for Foundry VTT (dnd5e system v6).
 Answer ONLY with JSON: {"results":[{"uid":"<uid from input>","spec":{...},"notes":"short text on what could not be automated"}]}
 
-spec = {
+`;
+
+export const AUTOMATION_DOC = `spec = {
  "activities": [ {
    "type": "attack" | "save" | "damage" | "heal" | "utility" | "check",
    "name": "optional short name when there are several activities",
@@ -68,9 +71,13 @@ Rules:
 - Ongoing damage each turn: describe the damage as its own save/damage activity named "Start of Turn" or similar.
 - Do not invent numbers. Keep damage dice exactly as written. Monsters: use the fixed to-hit bonus and DC from the text.
 - Summons, transformations, walls, illusions and pure roleplay: a single utility activity, explain in notes.
-- Keep the draft from the input when it is already correct; fix and complete it otherwise.`;
+- Keep the draft from the input when it is already correct; fix and complete it otherwise.
+- Light: an effect may have "light": {"bright":20,"dim":40,"color":"#ffd27a","animation":"torch"} – the owner's token glows (dim is the TOTAL radius, so "20 ft bright + 20 ft dim" = bright 20, dim 40).
+  For switchable features use "transfer": true, "startDisabled": true and an activity {"type":"utility","name":"Light On/Off","activation":{"type":"bonus"},"toggle":"<effect id>"}.`;
 
-const ICON_PROMPT = `Pick the best fitting icon for each D&D entry from its candidate list (icon file names describe the picture).
+export const SCHEMA = SCHEMA_HEAD + AUTOMATION_DOC;
+
+const ICON_PROMPT = `Pick the best fitting icon for each D&D entry from its candidate list (the file paths and names describe the picture).
 Prefer icons that show the core idea (element, creature part, weapon kind). Answer ONLY with JSON: {"results":[{"uid":"...","icon":"<one candidate exactly>"}]}`;
 
 /* -------------------------------------------- */
@@ -116,7 +123,7 @@ export class AIClient {
       await this._throttle();
       let r;
       try { r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) }); }
-      catch (e) { throw new Error(`KI nicht erreichbar (${e.message}). Bei lokaler KI: läuft der Server und ist CORS erlaubt?`); }
+      catch (e) { throw new Error(`KI nicht erreichbar (${e.message}). Bei lokaler KI: Läuft sie auf DIESEM PC (dem, auf dem du Foundry als SL geöffnet hast)? Hat der Browser den Zugriff aufs lokale Netzwerk erlaubt? Erlaubt der KI-Server Anfragen aus dem Browser (CORS)?`); }
       this.requests++;
       if (r.ok) return r.json();
       const txt = await r.text().catch(() => "");
@@ -134,22 +141,25 @@ export class AIClient {
   }
 
   /** Eine Anfrage: System + Nutzertext → Antworttext. */
-  async complete(system, user, { maxTokens = 8000 } = {}) {
+  async complete(system, user, opts = {}) { return this.chat(system, [{ role: "user", content: user }], opts); }
+
+  /** Gespräch: System + [{role:"user"|"assistant", content}] → Antworttext. */
+  async chat(system, messages, { maxTokens = 8000, temperature = 0.1 } = {}) {
     const key = this.cfg.key;
     if (this.kind === "anthropic") {
-      const j = await this._post(`${this.base}/messages`, { model: this.model, max_tokens: maxTokens, temperature: 0.1, system, messages: [{ role: "user", content: user }] },
+      const j = await this._post(`${this.base}/messages`, { model: this.model, max_tokens: maxTokens, temperature, system, messages },
         { "x-api-key": key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" });
       return (j.content ?? []).filter((c) => c.type === "text").map((c) => c.text).join("");
     }
     if (this.kind === "gemini") {
       const j = await this._post(`${this.base}/models/${encodeURIComponent(this.model)}:generateContent?key=${encodeURIComponent(key)}`, {
         systemInstruction: { parts: [{ text: system }] },
-        contents: [{ role: "user", parts: [{ text: user }] }],
-        generationConfig: { temperature: 0.1, responseMimeType: "application/json", maxOutputTokens: maxTokens }
+        contents: messages.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
+        generationConfig: { temperature, responseMimeType: "application/json", maxOutputTokens: maxTokens }
       }, {});
       return (j.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? "").join("");
     }
-    const body = { model: this.model, temperature: 0.1, max_tokens: maxTokens, messages: [{ role: "system", content: system }, { role: "user", content: user }] };
+    const body = { model: this.model, temperature, max_tokens: maxTokens, messages: [{ role: "system", content: system }, ...messages] };
     if (this.cfg.jsonMode !== false) body.response_format = { type: "json_object" };
     const headers = key ? { Authorization: `Bearer ${key}` } : {};
     if (this.cfg.provider === "openrouter") Object.assign(headers, { "HTTP-Referer": "https://foundryvtt.com", "X-Title": "Ascandir Kompendium Importer" });
