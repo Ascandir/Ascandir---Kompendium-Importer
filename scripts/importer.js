@@ -182,6 +182,12 @@ export class Importer {
       catch (err) { this.stats.errors++; this.log(`${e.name}: ${err.message}`, "error"); console.error(err); }
     }
     await this.applyAI(kind, prepared);
+    if (kind === "monster") for (const p of prepared) {
+      const f = p.doc.flags[ID];
+      const items = (p.doc.items ?? []).filter((it) => it.type === "feat");
+      f.needsAI = items.some((it) => it.flags?.[ID]?.needsAI);
+      if (!f.needsAI && items.some((it) => it.flags?.[ID]?.auto === "ai")) f.auto = "ai";
+    }
     await this.applyIcons(kind, prepared);
     // Ordner + Schreiben
     const docs = [];
@@ -558,40 +564,84 @@ export class Importer {
   /*  KI-Nachbearbeitung                          */
   /* -------------------------------------------- */
 
-  /** Alle als „needsAI“ markierten Einträge eines Kompendiums mit der KI fertigstellen. */
-  async reprocess(kind) {
+  /**
+   * Einträge eines Kompendiums mit der KI (nach)bearbeiten.
+   * Ohne uids: alle, die auf die KI warten. Mit uids: genau diese (auch schon fertige, „force“).
+   * @param {string} kind
+   * @param {object} o { uids?: Set<string>, templates?: boolean (auch SRD-Vorlagen) }
+   */
+  async reprocess(kind, { uids = null, templates = false } = {}) {
     if (!this.ai?.ready) throw new Error("Keine KI eingerichtet (Einstellungen → KI-Anbindung).");
     const t = await this.target(kind);
     const docs = await t.pack.getDocuments();
-    const list = this.cat.list(kind);
+    const list = this.cat.list(kind, { variants: this.s.variants !== false });
     const byUid = new Map(list.map((e) => [e.uid, e]));
+    const textOf = (doc) => String(doc.system?.description?.value ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    const pick = (d) => {
+      const f = d.flags?.[ID] ?? {};
+      if (uids) return uids.has(f.uid) && (templates || f.auto !== "template") && f.auto !== "workshop";
+      return !!f.needsAI;
+    };
     const jobs = [];
-    for (const d of docs) {
-      const targets = [];
-      if (d.getFlag(ID, "needsAI")) targets.push({ doc: d, data: d.toObject(), raw: byUid.get(d.getFlag(ID, "uid"))?.raw });
-      if (d.documentName === "Actor") for (const it of d.items) if (it.getFlag(ID, "needsAI")) targets.push({ doc: it, data: it.toObject(), raw: { name: it.name, entries: [it.system.description.value.replace(/<[^>]+>/g, " ")] } });
-      for (const x of targets) jobs.push({ ...x, kind, ctx: { kind: kind === "spell" ? "spell" : kind === "monster" ? "monster" : x.data.type === "weapon" ? "weapon" : "item", cantrip: x.data.system?.level === 0, defaultSeconds: durationSeconds(x.raw?.duration) } });
+    for (const d of docs.filter(pick)) {
+      const uid = d.getFlag(ID, "uid");
+      const raw = byUid.get(uid)?.raw ?? { name: d.name, entries: [textOf(d)] };
+      const ctxOf = (data) => ({ kind: kind === "spell" ? "spell" : kind === "monster" ? "monster" : data.type === "weapon" ? "weapon" : "item", cantrip: data.system?.level === 0, defaultSeconds: durationSeconds(raw?.duration) });
+      if (d.documentName === "Actor") {
+        const feats = d.items.filter((it) => it.type === "feat" && (uids ? true : it.getFlag(ID, "needsAI")));
+        feats.forEach((it, n) => jobs.push({ doc: it, data: it.toObject(), raw: { name: it.name, entries: [textOf(it)] }, kind: "monster feature", facts: { monster: d.name, cr: d.system?.details?.cr }, actor: d, last: n === feats.length - 1, ctx: { kind: "monster" } }));
+        if (!feats.length) jobs.push({ doc: d, actorOnly: true });
+        continue;
+      }
+      const data = d.toObject();
+      jobs.push({ doc: d, data, raw, kind, ctx: ctxOf(data) });
     }
-    this.log(`${jobs.length} Einträge warten auf die KI.`);
+    const total = jobs.length;
+    this.log(`${total} Einträge werden mit der KI bearbeitet.`);
     let done = 0;
+    let ok = 0;
+    const start = Date.now();
+    const actorsDone = new Set();
     for (let i = 0; i < jobs.length; i += this.aiBatch) {
-      if (this.cancelled() || !this.ai.ready) break;
-      const batch = jobs.slice(i, i + this.aiBatch);
-      const entries = batch.map((j, n) => ({ uid: `r${i + n}`, kind: j.kind, name: j.data.name, facts: this.facts(j.kind, j.raw), text: plain([...(j.raw?.entries ?? []), ...(j.raw?.entriesHigherLevel ?? [])]), draft: null }));
-      this.progress(`KI: ${entries.map((e) => e.name).join(", ")}`, done, jobs.length);
+      if (this.cancelled()) { this.log("Angehalten. Bereits bearbeitete Einträge sind gespeichert.", "warn"); break; }
+      if (!this.ai.ready) { this.log(`KI pausiert (${this.ai.stopReason}). Der Rest bleibt markiert.`, "warn"); break; }
+      const batch = jobs.slice(i, i + this.aiBatch).filter((j) => !j.actorOnly);
+      const entries = batch.map((j, n) => ({ uid: `r${i + n}`, kind: j.kind, name: j.data.name, facts: j.facts ?? this.facts(j.kind, j.raw), text: plain([...(j.raw?.entries ?? []), ...(j.raw?.entriesHigherLevel ?? [])]), draft: null }));
+      const names = entries.map((e) => e.name).join(", ");
+      const t0 = Date.now();
+      const tick = () => this.progress(`${t.def.label}: ${done}/${total} · KI denkt nach (${Math.round((Date.now() - t0) / 1000)} s): ${names}${this.eta(start, done, total)}`, done, total);
+      tick();
+      const timer = setInterval(tick, 1000);
       try {
-        const res = await this.ai.automate(entries);
+        const res = entries.length ? await this.ai.automate(entries).finally(() => clearInterval(timer)) : new Map();
+        clearInterval(timer);
+        const finished = [];
         for (const [n, j] of batch.entries()) {
           const r = res.get(`r${i + n}`);
           if (!r) continue;
-          const job = { target: j.data, ctx: j.ctx };
-          this.applySpec(job, r);
+          const before = this.stats.ai;
+          this.applySpec({ target: j.data, ctx: j.ctx }, r);
+          if (this.stats.ai === before) continue;
           await j.doc.update({ system: j.data.system, effects: j.data.effects, flags: j.data.flags }, { render: false, recursive: false, diff: false });
+          finished.push(j.data.name);
+          ok++;
         }
-      } catch (e) { this.log(`KI: ${e.message}`, "warn"); }
-      done += batch.length;
+        // Monster: Akteur selbst als „KI überarbeitet“ markieren, wenn keine Aktion mehr offen ist
+        for (const j of jobs.slice(i, i + this.aiBatch)) {
+          const a = j.actor ?? (j.actorOnly ? j.doc : null);
+          if (!a || actorsDone.has(a.id) || (j.actor && !j.last && !j.actorOnly)) continue;
+          const open = a.items.some((it) => it.getFlag(ID, "needsAI"));
+          await a.update({ [`flags.${ID}.needsAI`]: open, [`flags.${ID}.auto`]: open ? a.getFlag(ID, "auto") : "ai" }, { render: false });
+          actorsDone.add(a.id);
+        }
+        if (finished.length) this.log(`✓ ${finished.join(", ")} mit KI überarbeitet (${Math.min(done + batch.length, total)}/${total})`, "step");
+      } catch (e) { clearInterval(timer); this.log(`KI: ${e.message}`, "warn"); }
+      done += jobs.slice(i, i + this.aiBatch).length;
+      this.progress(`${t.def.label}: ${done}/${total} bearbeitet${this.eta(start, done, total)}`, done, total);
     }
-    this.progress("Fertig", jobs.length, jobs.length);
+    t.refreshView();
+    this.progress("Fertig", total, total);
+    this.stats.reprocessed = ok;
     return this.stats;
   }
 }

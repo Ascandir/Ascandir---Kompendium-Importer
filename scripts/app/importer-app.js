@@ -15,6 +15,21 @@ import { PROVIDERS } from "../ai.js";
 const { ApplicationV2 } = foundry.applications.api;
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const PAGE = 150;
+const TAB_LABEL = { spell: "Zauber", item: "Gegenstände", monster: "Bestiarium", feat: "Talente", optfeature: "Klassenoptionen", race: "Spezies", background: "Hintergründe", class: "Klassen", workshop: "KI-Werkstatt" };
+
+/** Status eines Eintrags im Kompendium. */
+const STATUS = {
+  none: { label: "Nicht importiert", short: "—", icon: "fa-minus", hint: "Noch nicht im Kompendium" },
+  template: { label: "SRD-Vorlage", short: "SRD", icon: "fa-book", hint: "Fertige Automatisierung aus dem dnd5e-SRD übernommen" },
+  rules: { label: "Nur Regeln", short: "Regeln", icon: "fa-gears", hint: "Über Regeln automatisiert, noch nicht von der KI überarbeitet" },
+  open: { label: "Wartet auf KI", short: "offen", icon: "fa-hourglass-half", hint: "Die Regeln haben das nicht sicher erkannt – sollte von der KI überarbeitet werden" },
+  ai: { label: "KI überarbeitet", short: "KI", icon: "fa-wand-magic-sparkles", hint: "Von der KI automatisiert" },
+  workshop: { label: "KI-Werkstatt", short: "Werkstatt", icon: "fa-pen-nib", hint: "In der KI-Werkstatt erstellt" },
+  foreign: { label: "Fremd", short: "vorhanden", icon: "fa-circle-check", hint: "Gleichnamiger Eintrag im Kompendium, nicht vom Importer angelegt" }
+};
+const STATUS_ORDER = ["none", "open", "rules", "ai", "template", "workshop", "foreign"];
+const statusOf = (f) => (f.auto === "workshop" ? "workshop" : f.needsAI ? "open" : f.auto === "ai" ? "ai" : f.auto === "template" ? "template" : f.uid ? "rules" : "foreign");
+
 const SUB_LABEL = { spell: "Grad → Schule", item: "Art → Seltenheit", monster: "Kreaturtyp → Herausforderungsgrad", feat: "Kategorie", optfeature: "Art (Invocations, Manöver …)", race: "Spezies → Merkmale", background: "Hintergründe / Merkmale", class: "Klasse → Merkmale / Unterklassen" };
 
 const TABS = [
@@ -82,29 +97,53 @@ export class ImporterApp extends ApplicationV2 {
       this.catalog.loaded = new Set([...this.catalog.loaded].filter((k) => k.startsWith("base")));
     }
     if (["monster", "item"].includes(this.kind)) await this.catalog.loadExtra(this.kind, (t) => { this.loading = t; this._setLoading(); });
-    if (this.kind !== "workshop") await this.loadExisting(this.kind);
+    for (const k of ORDER) if (!this.existing[k] || k === this.kind) await this.loadExisting(k);
     this.loading = null;
   }
 
   _setLoading() { const el = this.element?.querySelector("[data-loading]"); if (el) el.textContent = this.loading ?? ""; }
 
   /** Was liegt schon im Ziel-Kompendium? */
+  /** Was liegt schon im Ziel-Kompendium – und in welchem Zustand? (uid → Status) */
   async loadExisting(kind) {
     const s = getSettings();
     const pack = game.packs.get(s.targetPacks?.[kind] || `world.${KINDS[kind].name}`);
-    const set = new Set();
+    const map = new Map();
     if (pack) {
       const idx = await pack.getIndex({ fields: ["flags"] });
-      for (const e of idx) { const u = foundry.utils.getProperty(e, `flags.${ID}.uid`); if (u) set.add(u); set.add(`name|${lc(e.name)}`); }
+      for (const e of idx) {
+        const f = e.flags?.[ID] ?? {};
+        const st = statusOf(f);
+        if (f.uid) map.set(f.uid, st);
+        if (!map.has(`name|${lc(e.name)}`)) map.set(`name|${lc(e.name)}`, f.uid ? st : "foreign");
+      }
     }
-    this.existing[kind] = set;
+    this.existing[kind] = map;
   }
 
-  isExisting(e) {
-    const set = this.existing[this.kind];
-    if (!set) return false;
-    if (set.has(e.uid)) return true;
-    return getSettings().skipByName !== false && this.kind !== "item" && set.has(`name|${lc(e.name)}`);
+  /** Status eines Katalogeintrags: null (nicht importiert) | template | rules | open | ai | workshop | foreign */
+  statusOf(e, kind = this.kind) {
+    const map = this.existing[kind];
+    if (!map) return null;
+    if (map.has(e.uid)) return map.get(e.uid);
+    if (getSettings().skipByName !== false && kind !== "item" && map.has(`name|${lc(e.name)}`)) return map.get(`name|${lc(e.name)}`);
+    return null;
+  }
+
+  isExisting(e) { return this.statusOf(e) != null; }
+
+  /** Zahlen für die Seitenleiste. */
+  counts(kind) {
+    const map = this.existing[kind];
+    if (!map) return null;
+    const c = { total: 0, ai: 0, open: 0 };
+    for (const [k, st] of map) {
+      if (k.startsWith("name|")) continue;
+      c.total++;
+      if (st === "ai" || st === "workshop") c.ai++;
+      if (st === "open") c.open++;
+    }
+    return c;
   }
 
   get list() {
@@ -120,6 +159,7 @@ export class ImporterApp extends ApplicationV2 {
     return this.list.filter((e) => {
       if (terms.length && !terms.every((t) => lc(e.name).includes(t) || lc(e.source) === t)) return false;
       for (const [cat, states] of Object.entries(f)) {
+        if (cat === "Status") continue;
         const vals = e.f[cat] ?? [];
         const inc = Object.entries(states).filter(([, v]) => v === 1).map(([k]) => k);
         const exc = Object.entries(states).filter(([, v]) => v === 2).map(([k]) => k);
@@ -127,6 +167,14 @@ export class ImporterApp extends ApplicationV2 {
         if (exc.length && vals.some((v) => exc.includes(v))) return false;
       }
       if (this.hideExisting && this.isExisting(e)) return false;
+      const sf = f.Status;
+      if (sf && Object.keys(sf).length) {
+        const v = STATUS[this.statusOf(e) ?? "none"].label;
+        const inc = Object.entries(sf).filter(([, x]) => x === 1).map(([k]) => k);
+        const exc = Object.entries(sf).filter(([, x]) => x === 2).map(([k]) => k);
+        if (inc.length && !inc.includes(v)) return false;
+        if (exc.includes(v)) return false;
+      }
       return true;
     });
   }
@@ -147,61 +195,109 @@ export class ImporterApp extends ApplicationV2 {
       }
       return root;
     }
-    if (this.kind === "workshop") { root.innerHTML = this.tabsHtml() + this.workshopHtml(); return root; }
+    root.className = "ki-root ki-shell";
+    const ai = getAIConfig();
+    const top = `<header class="ki-top">
+        <div class="ki-search">
+          <i class="fa-solid fa-magnifying-glass ki-search-icon" aria-hidden="true"></i>
+          <input type="search" class="ki-search-input" data-search placeholder="${this.kind === "workshop" ? "Suche gilt für die Inhaltslisten" : `${esc(TAB_LABEL[this.kind])} durchsuchen … Name oder Quellenkürzel, z. B. XPHB`}" value="${esc(this.search)}" ${this.kind === "workshop" ? "disabled" : ""}>
+        </div>
+        ${aiSwitch(ai)}
+        <button type="button" class="ki-btn ki-btn-quiet" data-act="partnered" title="Partnered-Inhalte auswählen"><i class="fa-solid fa-handshake"></i> Partnered <span class="ki-count-pill">${getSettings().partnered.length}</span></button>
+        <button type="button" class="ki-icon-btn" data-act="settings" title="Importer & KI einrichten" aria-label="Einstellungen"><i class="fa-solid fa-gears"></i></button>
+      </header>`;
+    if (this.kind === "workshop") {
+      root.innerHTML = `${top}<div class="ki-layout">${this.sideHtml()}<main class="ki-mainarea">${this.workshopHtml()}</main></div>`;
+      return root;
+    }
     const items = this.filtered();
     const sel = this.sel();
     const cols = COLUMNS[this.kind];
     const shown = items.slice(0, PAGE * this.page);
     const totalSel = ORDER.reduce((s, k) => s + (this.selected[k]?.size ?? 0), 0);
-    const ai = getAIConfig();
+    const newSel = ORDER.reduce((s, k) => s + this.catalogSel(k).filter((e) => this.statusOf(e, k) == null).length, 0);
+    const exSel = this.catalogSel(this.kind).filter((e) => { const st = this.statusOf(e); return st && st !== "foreign" && st !== "workshop"; }).length;
     const activeFilters = Object.values(this.filters[this.kind] ?? {}).reduce((s, o) => s + Object.values(o).filter(Boolean).length, 0);
-    root.innerHTML = `
-      ${this.tabsHtml()}
-      <div class="ki-toolbar">
-        <input type="search" data-search placeholder="Suchen … (Name oder Quellenkürzel, z. B. XPHB)" value="${esc(this.search)}">
-        <button type="button" data-act="filters" class="${this.showFilters ? "on" : ""}"><i class="fa-solid fa-filter"></i> Filter${activeFilters ? ` (${activeFilters})` : ""}</button>
-        <button type="button" data-act="reset" title="Alle Filter zurücksetzen"><i class="fa-solid fa-rotate-left"></i></button>
-        <button type="button" data-act="partnered"><i class="fa-solid fa-handshake"></i> Partnered (${getSettings().partnered.length})</button>
-        <label class="ki-toggle"><input type="checkbox" data-hide-existing ${this.hideExisting ? "checked" : ""}> Vorhandene ausblenden</label>
-        <span class="ki-spacer"></span>
-        ${aiSwitch(ai)}
-        <button type="button" data-act="settings"><i class="fa-solid fa-gears"></i></button>
-      </div>
-      ${this.targetHtml()}
-      ${this.showFilters ? `<div class="ki-filters">${this.filterHtml()}</div>` : ""}
-      <div class="ki-main">
-        <div class="ki-list">
-          <table>
-            <thead><tr>
-              <th class="ki-cb"><input type="checkbox" data-all title="Alle ${items.length} gefilterten auswählen" ${items.length && items.every((e) => sel.has(e.uid)) ? "checked" : ""}></th>
-              <th>Name</th>${cols.map(([h]) => `<th>${h}</th>`).join("")}<th>Source</th><th></th>
-            </tr></thead>
-            <tbody>${shown.map((e) => this.rowHtml(e, cols, sel)).join("")}</tbody>
-          </table>
-          ${items.length > shown.length ? `<button type="button" class="ki-more" data-act="more">Weitere ${Math.min(PAGE, items.length - shown.length)} von ${items.length - shown.length} anzeigen</button>` : ""}
-          ${!items.length ? `<p class="ki-empty">Keine Einträge – Filter oder Suche anpassen.</p>` : ""}
-        </div>
-        <aside class="ki-preview">${this.previewHtml()}</aside>
+    const c = this.counts(this.kind);
+    root.innerHTML = `${top}
+      <div class="ki-layout">
+        ${this.sideHtml()}
+        <main class="ki-mainarea">
+          <div class="ki-head">
+            <i class="fa-solid ${TABS.find((t) => t.kind === this.kind)?.icon} ki-head-icon" aria-hidden="true"></i>
+            <div class="ki-head-text">
+              <h2>${esc(TAB_LABEL[this.kind])}</h2>
+              <p class="ki-head-meta">${this.list.length} bei 5e.tools${c ? ` · ${c.total} im Kompendium · ${c.ai} mit KI überarbeitet${c.open ? ` · ${c.open} warten auf die KI` : ""}` : " · noch nichts importiert"}</p>
+            </div>
+            <button type="button" class="ki-btn ${this.showFilters ? "is-on" : ""}" data-act="filters" aria-pressed="${this.showFilters}"><i class="fa-solid fa-filter"></i> Filter${activeFilters ? ` <span class="ki-count-pill is-accent">${activeFilters}</span>` : ""}</button>
+            <button type="button" class="ki-icon-btn" data-act="reset" title="Filter und Suche zurücksetzen" aria-label="Filter zurücksetzen"><i class="fa-solid fa-rotate-left"></i></button>
+            <label class="ki-switch"><input type="checkbox" data-hide-existing ${this.hideExisting ? "checked" : ""}> Vorhandene ausblenden</label>
+          </div>
+          ${this.targetHtml()}
+          ${this.showFilters ? `<div class="ki-filters">${this.filterHtml()}</div>` : ""}
+          <div class="ki-main">
+            <div class="ki-list">
+              <table>
+                <thead><tr>
+                  <th class="ki-cb"><input type="checkbox" data-all title="Alle ${items.length} gefilterten auswählen" ${items.length && items.every((e) => sel.has(e.uid)) ? "checked" : ""}></th>
+                  <th>Name</th><th>Status</th>${cols.map(([h]) => `<th>${h}</th>`).join("")}<th>Quelle</th>
+                </tr></thead>
+                <tbody>${shown.map((e) => this.rowHtml(e, cols, sel)).join("")}</tbody>
+              </table>
+              ${items.length > shown.length ? `<button type="button" class="ki-btn ki-btn-quiet ki-more" data-act="more">Weitere ${Math.min(PAGE, items.length - shown.length)} von ${items.length - shown.length} anzeigen</button>` : ""}
+              ${!items.length ? `<div class="ki-state"><h3>Keine Einträge</h3><p>Filter oder Suche anpassen.</p></div>` : ""}
+            </div>
+            <aside class="ki-preview">${this.previewHtml()}</aside>
+          </div>
+        </main>
       </div>
       <footer class="ki-footer">
-        <span class="ki-count">${items.length} angezeigt · ${sel.size} hier ausgewählt · ${totalSel} insgesamt</span>
-        <button type="button" data-act="sel-filtered" ${this.running ? "disabled" : ""}><i class="fa-solid fa-check-double"></i> Gefilterte auswählen</button>
-        <button type="button" data-act="sel-none" ${this.running ? "disabled" : ""}><i class="fa-solid fa-eraser"></i> Auswahl leeren</button>
+        <span class="ki-count">${items.length} angezeigt · ${sel.size} ausgewählt${totalSel !== sel.size ? ` (${totalSel} insgesamt)` : ""}</span>
+        <span class="ki-sel-links">
+          <button type="button" class="ki-link" data-act="sel-filtered" ${this.running ? "disabled" : ""}>Alle angezeigten</button>
+          <button type="button" class="ki-link" data-act="sel-notai" ${this.running ? "disabled" : ""} title="Von den angezeigten alle auswählen, die schon im Kompendium liegen, aber noch nicht von der KI überarbeitet wurden">Noch ohne KI</button>
+          <button type="button" class="ki-link" data-act="sel-none" ${this.running ? "disabled" : ""}>Auswahl leeren</button>
+        </span>
         <span class="ki-spacer"></span>
-        <button type="button" data-act="reicon" ${this.running ? "disabled" : ""} title="Icons aller bereits importierten Einträge dieses Reiters im aktuellen Icon-Stil neu zuweisen"><i class="fa-solid fa-images"></i> Icons erneuern</button>
-        <button type="button" data-act="reprocess" ${this.running || !ai.enabled ? "disabled" : ""} title="Markierte Einträge im Kompendium mit der KI fertigstellen"><i class="fa-solid fa-robot"></i> KI-Nachbearbeitung</button>
-        ${this.running ? `<button type="button" data-act="cancel" class="ki-danger"><i class="fa-solid fa-stop"></i> Abbrechen</button>`
-          : `<button type="button" data-act="import" class="ki-primary" ${totalSel ? "" : "disabled"}><i class="fa-solid fa-file-import"></i> ${totalSel} importieren</button>`}
+        <button type="button" class="ki-btn" data-act="reicon" ${this.running ? "disabled" : ""} title="Icons aller bereits importierten Einträge im aktuellen Icon-Stil neu zuweisen"><i class="fa-solid fa-images"></i> Icons erneuern</button>
+        ${this.running ? `<button type="button" class="ki-btn ki-btn-danger" data-act="cancel"><i class="fa-solid fa-stop"></i> Anhalten</button>`
+          : `<button type="button" class="ki-btn" data-act="rework" ${exSel && ai.enabled ? "" : "disabled"} title="${ai.enabled ? "Ausgewählte, schon importierte Einträge mit der KI überarbeiten" : "Erst eine KI einrichten"}"><i class="fa-solid fa-wand-magic-sparkles"></i> ${exSel} mit KI überarbeiten</button>
+             <button type="button" class="ki-btn ki-btn-primary" data-act="import" ${newSel ? "" : "disabled"}><i class="fa-solid fa-file-import"></i> ${newSel} importieren</button>`}
       </footer>
       <div class="ki-progress ${this.running || this.logLines.length ? "" : "hidden"}">
-        <div class="ki-bar"><div data-bar style="width:${this._pct ?? 0}%"></div><span data-bar-text>${esc(this._ptext ?? "")}</span></div>
+        <div class="ki-bar"><div data-bar style="width:${this._pct ?? 0}%"></div></div>
+        <p class="ki-bar-text" data-bar-text>${esc(this._ptext ?? "")}</p>
         <ol class="ki-log" data-log>${this.logLines.slice(-60).map((l) => `<li class="${l.level}">${esc(l.msg)}</li>`).join("")}</ol>
       </div>`;
     return root;
   }
 
-  tabsHtml() {
-    return `<nav class="ki-tabs">${TABS.map((t) => `<a class="${t.kind === this.kind ? "active" : ""} ${t.kind === "workshop" ? "ki-tab-ws" : ""}" data-tab="${t.kind}"><i class="fa-solid ${t.icon}"></i> ${t.label}${this.selected[t.kind]?.size ? ` <b>${this.selected[t.kind].size}</b>` : ""}</a>`).join("")}</nav>`;
+  /** Ausgewählte Katalogeinträge eines Typs. */
+  catalogSel(kind) {
+    const set = this.selected[kind];
+    if (!set?.size || !this.catalog?.ft.db) return [];
+    if (["monster", "item"].includes(kind) && !this.catalog.loaded.has(`extra|${kind}`)) return [...set].map((uid) => ({ uid, name: "" }));
+    return this.catalog.list(kind, { variants: getSettings().variants !== false }).filter((e) => set.has(e.uid));
+  }
+
+  /** Seitenleiste wie im Ascandir Manager. */
+  sideHtml() {
+    const item = (t) => {
+      const c = t.kind === "workshop" ? null : this.counts(t.kind);
+      const selN = this.selected[t.kind]?.size ?? 0;
+      const meta = t.kind === "workshop" ? "Neues per Chat erstellen" : c ? `${c.total} importiert · ${c.ai} KI${c.open ? ` · ${c.open} offen` : ""}` : "noch leer";
+      return `<li><button type="button" class="ki-mod ${t.kind === this.kind ? "is-selected" : ""}" data-tab="${t.kind}" aria-current="${t.kind === this.kind}">
+        <i class="fa-solid ${t.icon} ki-mod-icon" aria-hidden="true"></i>
+        <span class="ki-mod-text"><span class="ki-mod-title">${esc(t.label)}</span><span class="ki-mod-meta">${esc(meta)}</span></span>
+        ${selN ? `<span class="ki-mod-hits" title="${selN} ausgewählt">${selN}</span>` : ""}
+      </button></li>`;
+    };
+    return `<nav class="ki-side" aria-label="Inhaltstypen">
+      <h3 class="ki-side-head">Inhalte von 5e.tools</h3>
+      <ul class="ki-navlist">${TABS.filter((t) => t.kind !== "workshop").map(item).join("")}</ul>
+      <h3 class="ki-side-head">Werkzeuge</h3>
+      <ul class="ki-navlist">${TABS.filter((t) => t.kind === "workshop").map(item).join("")}</ul>
+    </nav>`;
   }
 
   /* ---------------- KI-Werkstatt ---------------- */
@@ -221,11 +317,9 @@ export class ImporterApp extends ApplicationV2 {
         <div class="ki-input">
           <textarea data-ws-input rows="3" placeholder="Nachricht an die KI … (Enter = senden, Umschalt+Enter = neue Zeile)" ${ws.busy || !ai.enabled ? "disabled" : ""}></textarea>
           <div class="ki-input-btns">
-            <button type="button" data-ws="send" class="ki-primary" ${ws.busy || !ai.enabled ? "disabled" : ""}><i class="fa-solid fa-paper-plane"></i> Senden</button>
-            <button type="button" data-ws="reset" ${ws.busy ? "disabled" : ""}><i class="fa-solid fa-broom"></i> Neu</button>
-            <button type="button" data-act="settings"><i class="fa-solid fa-gears"></i></button>
+            <button type="button" data-ws="send" class="ki-btn ki-btn-primary" ${ws.busy || !ai.enabled ? "disabled" : ""}><i class="fa-solid fa-paper-plane"></i> Senden</button>
+            <button type="button" class="ki-btn" data-ws="reset" ${ws.busy ? "disabled" : ""}><i class="fa-solid fa-broom"></i> Neu</button>
           </div>
-          ${aiSwitch(ai)}
         </div>
       </section>
       <aside class="ki-ws-preview">${doc ? `
@@ -241,7 +335,7 @@ export class ImporterApp extends ApplicationV2 {
           </div></div>
         <div class="ki-body">${doc.system?.description?.value ?? ""}</div>
         <div class="ki-ws-save"><span>Speichern in: <b>${esc(where)}</b></span>
-          <button type="button" data-ws="save" class="ki-primary" ${ws.busy ? "disabled" : ""}><i class="fa-solid fa-floppy-disk"></i> Im Kompendium speichern</button></div>`
+          <button type="button" data-ws="save" class="ki-btn ki-btn-primary" ${ws.busy ? "disabled" : ""}><i class="fa-solid fa-floppy-disk"></i> Im Kompendium speichern</button></div>`
         : `<p class="ki-hint">Hier erscheint die Vorschau, sobald die KI etwas erstellt hat.</p>`}</aside>
     </div>`;
   }
@@ -292,13 +386,15 @@ export class ImporterApp extends ApplicationV2 {
   }
 
   rowHtml(e, cols, sel) {
-    const ex = this.isExisting(e);
+    const st = this.statusOf(e);
+    const S = STATUS[st ?? "none"];
     const info = this.catalog.sources.info(e.source);
-    return `<tr data-uid="${esc(e.uid)}" class="${ex ? "ki-exists" : ""} ${this.preview === e.uid ? "ki-active" : ""}">
-      <td class="ki-cb"><input type="checkbox" data-pick ${sel.has(e.uid) ? "checked" : ""}></td>
-      <td class="ki-name">${esc(e.name)}</td>${cols.map(([, fn]) => `<td>${esc(fn(e) ?? "")}</td>`).join("")}
-      <td class="ki-src" title="${esc(info.name)}"><span class="ki-src-${info.group}">${esc(info.abv || e.source)}</span></td>
-      <td>${ex ? '<i class="fa-solid fa-circle-check" title="Schon im Kompendium"></i>' : ""}</td></tr>`;
+    return `<tr data-uid="${esc(e.uid)}" class="${st ? "ki-exists" : ""} ${this.preview === e.uid ? "ki-active" : ""}">
+      <td class="ki-cb"><input type="checkbox" data-pick ${sel.has(e.uid) ? "checked" : ""} aria-label="${esc(e.name)} auswählen"></td>
+      <td class="ki-name">${esc(e.name)}</td>
+      <td class="ki-status"><span class="ki-st ki-st-${st ?? "none"}" title="${esc(S.hint)}"><i class="fa-solid ${S.icon}" aria-hidden="true"></i> ${esc(S.short)}</span></td>
+      ${cols.map(([, fn]) => `<td>${esc(fn(e) ?? "")}</td>`).join("")}
+      <td class="ki-src" title="${esc(info.name)}"><span class="ki-tag">${esc(info.abv || e.source)}</span>${info.group === "partnered" ? ' <i class="fa-solid fa-handshake ki-src-partner" title="Partnered"></i>' : ""}</td></tr>`;
   }
 
   previewHtml() {
@@ -316,7 +412,8 @@ export class ImporterApp extends ApplicationV2 {
     const st = this.filters[this.kind] ?? {};
     const pill = (cat, v, label = v, title = "") => `<span class="ki-pill ${st[cat]?.[v] === 1 ? "inc" : st[cat]?.[v] === 2 ? "exc" : ""}" data-cat="${esc(cat)}" data-val="${esc(v)}" title="${esc(title)}">${esc(label)}</span>`;
     const head = (cat) => `<div class="ki-fhead"><b>${esc(cat)}</b><span><a data-fall="${esc(cat)}">Alle</a> · <a data-fnone="${esc(cat)}">Keine</a>${cat === "Source" ? ` · <a data-fcore>Nur Offizielle Regelwerke</a>` : ""}</span></div>`;
-    return FILTERS[this.kind].map((cat) => {
+    const statusRow = `<div class="ki-fcat">${head("Status")}<div class="ki-fgroup">${STATUS_ORDER.map((k) => pill("Status", STATUS[k].label, STATUS[k].label, STATUS[k].hint)).join("")}</div></div>`;
+    return statusRow + FILTERS[this.kind].map((cat) => {
       const vals = values[cat] ?? [];
       if (!vals.length) return "";
       if (cat === "Source") {
@@ -419,7 +516,7 @@ export class ImporterApp extends ApplicationV2 {
   }
 
   setAll(cat, v) {
-    const values = this.catalog.filterValues(this.kind, this.list)[cat] ?? [];
+    const values = cat === "Status" ? STATUS_ORDER.map((k) => STATUS[k].label) : (this.catalog.filterValues(this.kind, this.list)[cat] ?? []);
     const st = ((this.filters[this.kind] ??= {})[cat] = {});
     if (v) for (const x of values) st[x] = v;
     this.page = 1;
@@ -434,6 +531,8 @@ export class ImporterApp extends ApplicationV2 {
     if (act === "partnered") return this.partneredDialog();
     if (act === "sel-filtered") { for (const e of this.filtered()) this.sel().add(e.uid); return this.render(); }
     if (act === "sel-none") { this.sel().clear(); return this.render(); }
+    if (act === "sel-notai") { for (const e of this.filtered()) { const st = this.statusOf(e); if (st === "rules" || st === "open") this.sel().add(e.uid); } return this.render(); }
+    if (act === "rework") return this.runRework();
     if (act === "cancel") { this.cancel = true; this.log("Wird nach dem aktuellen Paket angehalten …", "warn"); return; }
     if (act === "import") return this.runImport();
     if (act === "reprocess") return this.runReprocess();
@@ -529,12 +628,44 @@ export class ImporterApp extends ApplicationV2 {
     this.render();
   }
 
+  /** Ausgewählte, schon importierte Einträge mit der KI überarbeiten (Stück für Stück). */
+  async runRework() {
+    const list = this.catalogSel(this.kind).filter((e) => { const st = this.statusOf(e); return st && st !== "foreign" && st !== "workshop"; });
+    if (!list.length) return;
+    const n = (k) => list.filter((e) => this.statusOf(e) === k).length;
+    const tpl = n("template");
+    const done = n("ai");
+    const res = await foundry.applications.api.DialogV2.wait({
+      window: { title: "Mit KI überarbeiten" }, position: { width: 480 },
+      content: `<p><b>${list.length}</b> ${esc(TAB_LABEL[this.kind])} werden von der KI neu automatisiert und sofort im Kompendium gespeichert – immer ${getAIConfig().batch} pro Anfrage, du kannst jederzeit anhalten.</p>
+        <ul>${n("open") ? `<li>${n("open")} warten auf die KI</li>` : ""}${n("rules") ? `<li>${n("rules")} bisher nur über Regeln automatisiert</li>` : ""}${done ? `<li>${done} schon von der KI überarbeitet (werden erneut bearbeitet)</li>` : ""}${tpl ? `<li>${tpl} aus der SRD-Vorlage von dnd5e</li>` : ""}</ul>
+        ${tpl ? `<label class="checkbox"><input type="checkbox" name="tpl"> SRD-Vorlagen auch überarbeiten <small>(nicht empfohlen – die sind schon von dnd5e fertig automatisiert)</small></label>` : ""}`,
+      buttons: [
+        { action: "go", label: "Überarbeiten", icon: "fa-solid fa-wand-magic-sparkles", default: true, callback: (ev, btn) => ({ tpl: !!btn.form?.elements?.tpl?.checked }) },
+        { action: "cancel", label: "Abbrechen" }
+      ]
+    }).catch(() => null);
+    if (!res || res === "cancel") return;
+    this.running = true; this.cancel = false; this.logLines = []; this._pct = 0;
+    this.render();
+    const imp = new Importer(this.catalog, { progress: (t, d, m) => this.setProgress(t, d, m), log: (m, l) => this.log(m, l), isCancelled: () => this.cancel });
+    try {
+      const st = await imp.reprocess(this.kind, { uids: new Set(list.map((e) => e.uid)), templates: res.tpl });
+      this.log(`Fertig: ${st.reprocessed ?? 0} Einträge mit KI überarbeitet.`, "ok");
+      this.sel().clear();
+    } catch (e) { this.log(e.message, "error"); console.error(e); }
+    await this.loadExisting(this.kind);
+    this.running = false;
+    this.render();
+  }
+
   async runReprocess() {
     this.running = true; this.cancel = false; this.logLines = []; this._pct = 0;
     this.render();
     const imp = new Importer(this.catalog, { progress: (t, d, n) => this.setProgress(t, d, n), log: (m, l) => this.log(m, l), isCancelled: () => this.cancel });
-    try { const st = await imp.reprocess(this.kind); this.log(`KI-Nachbearbeitung: ${st.ai} Einträge fertiggestellt.`, "ok"); }
+    try { const st = await imp.reprocess(this.kind); this.log(`KI-Nachbearbeitung: ${st.reprocessed ?? 0} Einträge fertiggestellt.`, "ok"); }
     catch (e) { this.log(e.message, "error"); }
+    await this.loadExisting(this.kind);
     this.running = false;
     this.render();
   }
