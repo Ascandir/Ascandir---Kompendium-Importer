@@ -64,7 +64,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 export class ImporterSettings extends ApplicationV2 {
   static DEFAULT_OPTIONS = {
     id: "ascandir-importer-settings", tag: "form", classes: ["ascandir-ki"],
-    window: { title: "Kompendium Importer – Einstellungen", icon: "fa-solid fa-gears", resizable: true },
+    window: { title: "Kompendium Importer – Einstellungen", icon: "ascandir-rune", resizable: true },
     position: { width: 680, height: 760 },
     form: { handler: ImporterSettings.#onSubmit, closeOnSubmit: true, submitOnChange: false }
   };

@@ -38,7 +38,7 @@ jobs:
           VERSION="${{ steps.ver.outputs.version }}"
           OUT=dist/ascandir-kompendium-importer
           mkdir -p "$OUT/styles"
-          cp -r README.md data "$OUT/"
+          cp -r README.md data assets "$OUT/"
           cp -r scripts "$OUT/scripts-$VERSION"
           cp styles/importer.css "$OUT/styles/importer-$VERSION.css"
           jq --arg v "$VERSION" '.version = $v | .esmodules = ["scripts-\($v)/main.js"] | .styles = ["styles/importer-\($v).css"]' module.json > "$OUT/module.json"

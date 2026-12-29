@@ -28,7 +28,7 @@ Hooks.on("renderCompendiumDirectory", (app, html) => {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "ascandir-ki-open";
-  btn.innerHTML = '<i class="fa-solid fa-file-import"></i> 5e.tools Import';
+  btn.innerHTML = '<i class="ascandir-rune" aria-hidden="true"></i> 5e.tools Import';
   btn.addEventListener("click", open);
   const target = root.querySelector(".header-actions") ?? root.querySelector(".directory-header") ?? root;
   target.append(btn);
@@ -38,6 +38,6 @@ Hooks.on("renderCompendiumDirectory", (app, html) => {
 Hooks.on("ascandirManager.register", (manager) => {
   // Das Einstellungs-Menü übernimmt der Manager selbst als Knopf – hier nur das Import-Fenster.
   manager.registerTools(ID, [
-    { name: "open", title: "Kompendium Importer öffnen", icon: "fa-solid fa-file-import", gm: true, onClick: () => open() }
+    { name: "open", title: "Kompendium Importer öffnen", icon: "ascandir-rune", gm: true, onClick: () => open() }
   ]);
 });

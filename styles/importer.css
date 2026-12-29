@@ -422,3 +422,9 @@
 .ascandir-ki-open { flex: 0 0 100%; margin-top: 4px; }
 .ascandir-ki-open i { color: #c8a05a; }
 .ascandir-ki .ki-guide a, .ascandir-ki .ki-settings a { color: var(--ki-accent); text-decoration: underline; text-underline-offset: 2px; }
+
+/* Ascandir-Rune (eigenes Zeichen, als Maske – nimmt die Textfarbe an); gleiche Regel wie im Ascandir Manager */
+.ascandir-rune::before {
+  content: ""; display: inline-block; width: 1em; height: 1em; vertical-align: -0.125em; background-color: currentColor;
+  -webkit-mask: url("../assets/ascandir-rune.svg") center / contain no-repeat; mask: url("../assets/ascandir-rune.svg") center / contain no-repeat;
+}

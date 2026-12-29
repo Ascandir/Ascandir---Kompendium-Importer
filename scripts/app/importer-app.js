@@ -62,7 +62,7 @@ export class ImporterApp extends ApplicationV2 {
 
   static DEFAULT_OPTIONS = {
     id: "ascandir-kompendium-importer", tag: "div", classes: ["ascandir-ki"],
-    window: { title: "Ascandir – Kompendium Importer", icon: "fa-solid fa-file-import", resizable: true },
+    window: { title: "Ascandir – Kompendium Importer", icon: "ascandir-rune", resizable: true },
     position: { width: 1280, height: 860 }
   };
 
